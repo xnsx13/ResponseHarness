@@ -12,6 +12,7 @@ const SAFE_ENV_KEYS = new Set([
   "SYSTEMDRIVE",
   "WINDIR",
   "COMSPEC",
+  "PSMODULEPATH",
   "TEMP",
   "TMP",
   "TMPDIR",
