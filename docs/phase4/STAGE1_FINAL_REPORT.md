@@ -3,7 +3,9 @@
 - 分支：`feature/stage1-config-center`
 - 基线：`main` 的 `da2a6ce`（Phase 3 P0 合并与合并报告之后）
 - 实现提交：`9f2bbc2`（`feat: add unified configuration center and provider registry`）
-- 状态：**本地实现与验证完成，已提交分支；PR、CI 与负责人验收尚未完成**
+- PR：https://github.com/xnsx13/ResponseHarness/pull/2
+- CI：Windows build run `49119966485`，在 Head `247bcfa` 上成功（2026-12-13）
+- 状态：**本地与 Windows CI 验证完成；等待负责人验收，尚未合并**
 - 原则：未完成项如实列出，不把半成品包装为完整功能
 
 ## 1. 交付范围
@@ -183,9 +185,14 @@ pnpm build
 - `pnpm format:check`：通过；
 - `pnpm build`：通过。
 
+CI（run `49119966485`，Head `247bcfa`）结果：
+
+- Test、Typecheck、Format check、Build web assets：通过；
+- Windows 安装包构建、产物校验、静默安装/启动/健康检查/品牌/卸载：通过；
+- CI 测试输出为 230 项通过（Windows 上不跳过本地标记的 1 项）。
+
 未完成：
 
-- 分支 CI 尚未运行（PR 创建后触发）；
 - 配置中心 UI 没有浏览器自动化 E2E，仅完成类型检查、构建与 API 集成测试；
 - 真实 DeepSeek 调用未验证（无可用密钥，仍受 B14 阻塞）。
 
@@ -214,12 +221,26 @@ pnpm build
 - Workflow 没有执行器，不能作为任务运行。
 - 无 UI 浏览器自动化 E2E；建议验收时手动检查配置中心各标签页。
 - 真实 DeepSeek 认证、计费、限流、长上下文与 `deepseek-reasoner` 工具限制未在线验证。
-- 本轮未运行分支 CI；在 CI 通过前不得宣称 Windows 验证完成。
+- PR 的 `gh pr checks` 显示 “no checks”，因为 CI 由 `workflow_dispatch` 触发而非 `pull_request`；同一 Head 的 check-run 为 success，证据见下节。
 
-## 8. 下一步
+## 8. CI 与 PR 证据
 
-1. 推送 `feature/stage1-config-center`；
-2. 创建 PR（不合并、不打 Tag、不发布 Release）；
-3. 等待 PR CI，修复失败并复核最终 Head；
-4. 提交 CI 与验收材料，等待负责人验收；
-5. 验收通过后再讨论合并与后续 Stage 2。
+| 项 | 值 |
+| --- | --- |
+| PR | #2，base `main`，head `feature/stage1-config-center` |
+| 实现与首轮 CI Head | `247bcfa99e9b8a86c3e5c3c93ae794385f3d8426` |
+| Workflow | Windows build |
+| Run | `49119966485` |
+| Run Head | `247bcfa99e9b8a86c3e5c3c93ae794385f3d8426` |
+| 结论 | success |
+| Check run | `Windows 22 / test and package`，success，head_sha 与 Run Head 一致 |
+| 安装验证 | installer artifact、静默安装、启动、健康检查、品牌、卸载均通过 |
+
+说明：仓库 workflow 只在 `main` push 与 `workflow_dispatch` 触发，PR 不会自动产生 checks；本次为手动触发，证据使用同 Head 的 check-run。报告自身的文档更新会产生新的 Head，最终 Head 的 check-run 以 PR 页面为准。
+
+## 9. 下一步
+
+1. 等待负责人验收 PR #2；
+2. 验收通过后由负责人决定合并方式，开发者不自行合并；
+3. 不创建 Tag/Release，不做 force push 或历史重写；
+4. Stage 2 需在 Stage 1 验收后再启动。
