@@ -11,6 +11,7 @@ import type {
   ToolExecutionResult
 } from "@response-harness/core";
 import { realWorkspaceRoot } from "./files.js";
+import { sanitizedEnv } from "./env.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -26,14 +27,22 @@ const DEFAULT_GIT_OPTIONS: Required<GitToolOptions> = {
   maxOutputBytes: 60_000
 };
 
-/** Hooks are disabled and system config is ignored so an untrusted repo cannot run code. */
+/** Hooks, fsmonitor, external diff drivers and user config are disabled. */
 const GIT_ENV: NodeJS.ProcessEnv = {
   GIT_CONFIG_NOSYSTEM: "1",
+  GIT_CONFIG_GLOBAL: process.platform === "win32" ? "NUL" : "/dev/null",
   GIT_TERMINAL_PROMPT: "0",
   GIT_OPTIONAL_LOCKS: "0",
   GIT_PAGER: "cat"
 };
-const DISABLE_HOOKS = ["-c", "core.hooksPath=.git/harness-disabled-hooks"];
+const DISABLE_HOOKS = [
+  "-c",
+  "core.hooksPath=.git/harness-disabled-hooks",
+  "-c",
+  "core.fsmonitor=false",
+  "-c",
+  "diff.external="
+];
 
 const statusSchema = z.object({}).strict();
 const diffSchema = z.object({ path: z.string().min(1).max(500).optional() }).strict();
@@ -55,7 +64,7 @@ async function runGit(
 ): Promise<string> {
   const { stdout } = await execFileAsync(options.gitPath, [...DISABLE_HOOKS, ...args], {
     cwd,
-    env: { ...process.env, ...GIT_ENV },
+    env: { ...sanitizedEnv(), ...GIT_ENV },
     timeout: options.timeoutMs,
     maxBuffer: 8 * 1024 * 1024,
     windowsHide: true,
@@ -133,7 +142,7 @@ export async function gitDiff(
     diff = await runGit(
       options,
       repo,
-      ["diff", "--no-color", "--no-ext-diff", "HEAD", ...pathspec],
+      ["diff", "--no-color", "--no-ext-diff", "--no-textconv", "HEAD", ...pathspec],
       signal
     );
   } catch {
@@ -141,13 +150,13 @@ export async function gitDiff(
     const staged = await runGit(
       options,
       repo,
-      ["diff", "--no-color", "--no-ext-diff", "--cached", ...pathspec],
+      ["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--cached", ...pathspec],
       signal
     );
     const working = await runGit(
       options,
       repo,
-      ["diff", "--no-color", "--no-ext-diff", ...pathspec],
+      ["diff", "--no-color", "--no-ext-diff", "--no-textconv", ...pathspec],
       signal
     );
     diff = `${staged}${working}`;

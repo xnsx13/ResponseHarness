@@ -7,6 +7,7 @@ import {
   type BudgetStopReason
 } from "./budget.js";
 import { errorInfo, HarnessError, isHarnessError } from "./errors.js";
+import { redactSecrets } from "./redact.js";
 import { summarize, truncateBytes, truncateChars } from "./text.js";
 import type { ToolRegistry } from "./tool-registry.js";
 import type {
@@ -413,7 +414,7 @@ export class Agent {
   ): Promise<ToolCallOutcome> {
     const startedAt = this.now();
     const name = call.function.name;
-    const argsPreview = summarize(call.function.arguments.trim() || "{}", 500);
+    const argsPreview = summarize(redactSecrets(call.function.arguments.trim() || "{}"), 500);
     const tool = this.tools.get(name);
 
     const record: ToolCallRecord = {
@@ -440,7 +441,7 @@ export class Agent {
     ): ToolCallOutcome => {
       record.status = status;
       record.durationMs = Math.max(0, this.now() - startedAt);
-      record.outputSummary = summarize(output);
+      record.outputSummary = summarize(redactSecrets(output));
       record.outputBytes = outputBytes;
       if (error) record.error = error;
       run.emit({ type: "tool.updated", record: { ...record } });
@@ -479,8 +480,13 @@ export class Agent {
       });
     }
 
+    // L2 tools (commands) never get persistent approval: one broad grant must
+    // not turn into unlimited command execution for the workspace.
+    const canPersistApproval = tool.riskLevel !== "L2";
     const needsApproval =
-      run.policy === "ask" && tool.riskLevel !== "L0" && !run.autoApproved.has(name);
+      run.policy === "ask" &&
+      tool.riskLevel !== "L0" &&
+      !(canPersistApproval && run.autoApproved.has(name));
 
     if (needsApproval) {
       const approvalId = randomUUID();
@@ -535,7 +541,7 @@ export class Agent {
           message: "The user denied this tool call."
         });
       }
-      if (decision.value === "allow_always") {
+      if (decision.value === "allow_always" && canPersistApproval) {
         run.autoApproved.add(name);
         run.onAutoApprove?.(name);
       }

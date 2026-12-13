@@ -145,6 +145,39 @@ describe("read_file", () => {
       await expectToolError(run(tools, "read_file", { path: name }), "secret_file_blocked");
     }
   );
+
+  it.each([
+    ".ssh/id_ecdsa",
+    ".ssh/config",
+    ".aws/credentials",
+    ".git-credentials",
+    ".kube/config",
+    ".docker/config.json",
+    ".config/gh/hosts.yml",
+    "secrets.yaml",
+    "backup.kdbx",
+    "server.ppk"
+  ])("blocks credential paths without relying on file existence: %s", async (relativePath) => {
+    await expectToolError(run(tools, "read_file", { path: relativePath }), "secret_file_blocked");
+  });
+
+  it("blocks writes and edits to credential paths", async () => {
+    await expectToolError(
+      run(tools, "write_file", { path: ".ssh/authorized_keys", content: "ssh-rsa x" }),
+      "secret_file_blocked"
+    );
+
+    await fs.mkdir(path.join(root, ".aws"), { recursive: true });
+    await fs.writeFile(path.join(root, ".aws", "credentials"), "aws_secret_access_key = x\n");
+    await expectToolError(
+      run(tools, "edit_file", {
+        path: ".aws/credentials",
+        oldString: "x",
+        newString: "y"
+      }),
+      "secret_file_blocked"
+    );
+  });
 });
 
 describe("search_files", () => {
@@ -173,6 +206,11 @@ describe("search_files", () => {
     await fs.writeFile(path.join(root, ".git", "config"), "needle\n");
     await fs.writeFile(path.join(root, ".hidden"), "needle\n");
     await fs.writeFile(path.join(root, ".env"), "needle\n");
+    await fs.writeFile(path.join(root, "secrets.yaml"), "needle\n");
+    await fs.writeFile(path.join(root, "credentials.json"), "needle\n");
+    await fs.writeFile(path.join(root, ".git-credentials"), "needle\n");
+    await fs.mkdir(path.join(root, "keys"), { recursive: true });
+    await fs.writeFile(path.join(root, "keys", "backup.kdbx"), "needle\n");
 
     const result = await run(tools, "search_files", { query: "needle" });
 

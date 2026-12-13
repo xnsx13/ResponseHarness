@@ -539,6 +539,25 @@ describe("POST /api/v1/tasks", () => {
     await app.close();
   });
 
+  it("redacts credentials from persisted tool events", async () => {
+    const secret = "sk-abcdefgh12345678";
+    await fs.writeFile(path.join(root, "demo", "token.txt"), `${secret}\n`);
+    const provider = scriptedProvider([
+      assistantToolCalls([toolCall("call-1", "read_file", { path: "token.txt" })]),
+      assistantText("done")
+    ]);
+    const app = await makeApp({}, () => provider);
+
+    const { payload } = await createTask(app, { workspaceId: "demo", prompt: "read token.txt" });
+    const task = payload as TaskInfo;
+    await waitForFinish(app, task.id);
+
+    const eventLog = await fs.readFile(path.join(dataDir, "events", `${task.id}.jsonl`), "utf8");
+    expect(eventLog).not.toContain(secret);
+    expect(eventLog).toContain("[redacted]");
+    await app.close();
+  });
+
   it("creates a session when the request omits one", async () => {
     const app = await makeApp({}, () => scriptedProvider([assistantText("done")]));
 
