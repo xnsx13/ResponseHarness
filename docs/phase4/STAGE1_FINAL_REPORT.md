@@ -4,8 +4,9 @@
 - 基线：`main` 的 `da2a6ce`（Phase 3 P0 合并与合并报告之后）
 - 实现提交：`9f2bbc2`（`feat: add unified configuration center and provider registry`）
 - PR：https://github.com/xnsx13/ResponseHarness/pull/2
-- 历史 CI：Windows build run `49119966485`（Head `247bcfa`）与 `49120724963`（Head `1b61d74`）均成功
-- 状态：**验收前修订中；完成后以最新 Head 的 Windows CI 为准，等待负责人验收，尚未合并**
+- 修订提交：`a2e1864`（fail-closed）、`2b31c2e`（按路由模板校验，最终代码修订）
+- 历史 CI：run `49119966485`（Head `247bcfa`）、`49120724963`（Head `1b61d74`）成功；修订 CI：run `49130478405`（Head `2b31c2e`）成功
+- 状态：**修订代码与 CI 完成；等待负责人验收，尚未合并；最终文档提交的 CI 见 PR**
 - 原则：未完成项如实列出，不把半成品包装为完整功能
 
 ## 1. 交付范围
@@ -160,7 +161,10 @@
 - Agent allowlist 只能收窄全局启用工具；
 - 模型密钥不进入配置快照、事件、日志、错误详情或模型上下文；
 - 配置写操作只接受回环 socket 地址，非回环返回 `config_forbidden`；
-- 缺失、空值或无法识别的客户端地址按不可信处理（fail-closed）；显式设置 Fastify `trustProxy: false`，不信任可伪造的 `X-Forwarded-For` / `X-Real-IP`；使用已匹配路由模板而非原始 URL 判断配置写接口，避免编码路径绕过；
+- 验收前复核发现并修复两处 fail-open：
+  - 缺失/无法识别的客户端地址曾被默认视为可信，现改为 fail-closed；
+  - 原始 URL 判断可被百分号编码路径绕过，现改为按已匹配的路由模板判断；
+- 显式设置 Fastify `trustProxy: false`，不信任可伪造的 `X-Forwarded-For` / `X-Real-IP`；
 - 回环判断接受 `127.0.0.0/8`、`::1` 与 IPv4-mapped `::ffff:127.x.x.x`；回环限制不是认证，不能替代公网部署所需的认证、授权、租户隔离与限流；
 - Prompt/Agent/Workflow 引用、类型、长度、枚举与 DAG 都经 Schema 与业务校验；
 - Provider Base URL 必须为 http/https；DeepSeek 地址归一化；
@@ -187,11 +191,12 @@ pnpm build
 - `pnpm format:check`：通过；
 - `pnpm build`：通过。
 
-CI（run `49119966485`，Head `247bcfa`）结果：
+CI 结果（区分历史与最终代码修订）：
 
-- Test、Typecheck、Format check、Build web assets：通过；
-- Windows 安装包构建、产物校验、静默安装/启动/健康检查/品牌/卸载：通过；
-- CI 测试输出为 230 项通过（Windows 上不跳过本地标记的 1 项）。
+- 历史 run `49119966485`（Head `247bcfa`）：success；Test、Typecheck、Format check、Build web assets、安装包构建、产物校验、静默安装/启动/健康检查/品牌/卸载均通过；CI 测试输出 230 项通过。
+- 验收前文档 run `49120724963`（Head `1b61d74`）：success。
+- 修订代码 run `49130478405`（Head `2b31c2e`）：success；同一 Head 的 `Windows 22 / test and package` check-run 为 success；安装验证同样通过。
+- 最终文档提交本身会产生新的 Head，其 CI 结果以 PR 页面为准。
 
 未完成：
 
@@ -213,7 +218,7 @@ CI（run `49119966485`，Head `247bcfa`）结果：
 | 配置 API + 基本 UI | 完成 | 配置中心内嵌设置页 |
 | 安全边界与测试 | 完成 | 本机写限制、校验、密钥与审批回归 |
 | 文档 | 完成 | phase4 五份文档 + CONFIGURATION/SECURITY/README |
-| CI、PR、负责人验收 | **未完成** | 下一步执行 |
+| CI、PR、负责人验收 | PR 与 CI 完成，验收未完成 | 等待负责人验收，不自行合并 |
 
 ## 7. 已知限制与风险
 
@@ -230,18 +235,15 @@ CI（run `49119966485`，Head `247bcfa`）结果：
 | 项 | 值 |
 | --- | --- |
 | PR | #2，base `main`，head `feature/stage1-config-center` |
-| 历史轮次 | `247bcfa` / run `49119966485` / success |
-| 验收前文档轮次 | `1b61d74` / run `49120724963` / success |
-| 修订后最终轮次 | 本报告所在 Head / 最新 run（见 PR 页面） |
-| 实现与首轮 CI Head | `247bcfa99e9b8a86c3e5c3c93ae794385f3d8426` |
+| 历史验证 | `247bcfa` / run `49119966485` / success |
+| 验收前文档验证 | `1b61d74` / run `49120724963` / success |
+| 修订代码（最终代码） | `2b31c2eb075de0e31f687f447fae12f01aaa5c6c` / run `49130478405` / success |
+| 修订代码 Check run | `Windows 22 / test and package`，success，head_sha 与修订代码 Head 一致 |
 | Workflow | Windows build |
-| Run | `49119966485` |
-| Run Head | `247bcfa99e9b8a86c3e5c3c93ae794385f3d8426` |
-| 结论 | success |
-| Check run | `Windows 22 / test and package`，success，head_sha 与 Run Head 一致 |
 | 安装验证 | installer artifact、静默安装、启动、健康检查、品牌、卸载均通过 |
+| 最终文档 Head | 本报告所在提交；其 CI 结果见 PR 页面 |
 
-说明：仓库 workflow 只在 `main` push 与 `workflow_dispatch` 触发，PR 不会自动产生 checks；本次为手动触发，证据使用同 Head 的 check-run。报告自身的文档更新会产生新的 Head，最终 Head 的 check-run 以 PR 页面为准。
+说明：仓库 workflow 只在 `main` push 与 `workflow_dispatch` 触发，PR 不会自动产生 checks；以上为手动触发并使用同 Head check-run 的证据。报告自身的文档更新会产生新的 Head，最终 Head 的 check-run 以 PR 页面为准。
 
 ## 9. 下一步
 
