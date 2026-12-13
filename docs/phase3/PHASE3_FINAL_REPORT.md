@@ -4,7 +4,7 @@
 - 分支：`phase3/security-hardening`
 - 基线：`main@f2ba08b9b6d70b076812b063fc4e3bbf2c708878`
 - 代码提交：`ebec1cc5b163452aa165fa25cfc8b985b6b46388`（加固主体）、`c7131207c58db49a35bbbed829637a213311326f`（PowerShell 环境修复）
-- 报告/文档提交：`0910eeff51adcac1168a73de402a62b80104f138`、`4cfde4ef8942d5fff8b59c5875f267e5f45d8119`，以及本轮路线对齐文档提交
+- 报告/文档提交：`0910eeff51adcac1168a73de402a62b80104f138`、`4cfde4ef8942d5fff8b59c5875f267e5f45d8119`、`7db5274`（路线 B ADR 与文档对齐）、`ddddd78`（CI 证据）
 - PR：[#1](https://github.com/xnsx13/ResponseHarness/pull/1)
 - 最终代码 CI：[run 49097552566](https://github.com/xnsx13/ResponseHarness/actions/runs/49097552566)（success，215/215）
 - 文档对齐提交 CI：[run 49106867141](https://github.com/xnsx13/ResponseHarness/actions/runs/49106867141)（success，215/215；含 Windows 安装/启动/健康/卸载）
