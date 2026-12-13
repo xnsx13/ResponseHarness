@@ -4,8 +4,8 @@
 - 基线：`main` 的 `da2a6ce`（Phase 3 P0 合并与合并报告之后）
 - 实现提交：`9f2bbc2`（`feat: add unified configuration center and provider registry`）
 - PR：https://github.com/xnsx13/ResponseHarness/pull/2
-- CI：Windows build run `49119966485`，在 Head `247bcfa` 上成功（2026-12-13）
-- 状态：**本地与 Windows CI 验证完成；等待负责人验收，尚未合并**
+- 历史 CI：Windows build run `49119966485`（Head `247bcfa`）与 `49120724963`（Head `1b61d74`）均成功
+- 状态：**验收前修订中；完成后以最新 Head 的 Windows CI 为准，等待负责人验收，尚未合并**
 - 原则：未完成项如实列出，不把半成品包装为完整功能
 
 ## 1. 交付范围
@@ -159,7 +159,9 @@
 - 配置不能降低工具风险，不能绕过审批；
 - Agent allowlist 只能收窄全局启用工具；
 - 模型密钥不进入配置快照、事件、日志、错误详情或模型上下文；
-- 配置写操作只接受回环地址，非回环返回 `config_forbidden`；
+- 配置写操作只接受回环 socket 地址，非回环返回 `config_forbidden`；
+- 缺失、空值或无法识别的客户端地址按不可信处理（fail-closed）；显式设置 Fastify `trustProxy: false`，不信任可伪造的 `X-Forwarded-For` / `X-Real-IP`；
+- 回环判断接受 `127.0.0.0/8`、`::1` 与 IPv4-mapped `::ffff:127.x.x.x`；回环限制不是认证，不能替代公网部署所需的认证、授权、租户隔离与限流；
 - Prompt/Agent/Workflow 引用、类型、长度、枚举与 DAG 都经 Schema 与业务校验；
 - Provider Base URL 必须为 http/https；DeepSeek 地址归一化；
 - 未修改 ADR-0001、项目总纲、Phase 1/2/3 已验收行为；
@@ -178,8 +180,8 @@ pnpm build
 
 结果：
 
-- 测试：14 个文件，**229 通过、1 跳过（230 项）**；
-- 配置中心测试：9 项，覆盖默认种子、持久化、Prompt/Agent/Tool/Workflow 校验与 CRUD、引用保护、模型默认/禁用/能力/重试、密钥不回显、远端写拒绝、工具风险与审批；
+- 测试：14 个文件，**231 通过、1 跳过（232 项）**；
+- 配置中心测试：11 项，覆盖默认种子、持久化、Prompt/Agent/Tool/Workflow 校验与 CRUD、引用保护、模型默认/禁用/能力/重试、密钥不回显、远端写拒绝、转发头伪造、缺失地址 fail-closed、工具风险与审批；
 - Provider 相关：41 项（含注册表描述/未知类型/重试/流式重试边界/参数映射）；
 - `pnpm typecheck`：通过；
 - `pnpm format:check`：通过；
@@ -228,6 +230,9 @@ CI（run `49119966485`，Head `247bcfa`）结果：
 | 项 | 值 |
 | --- | --- |
 | PR | #2，base `main`，head `feature/stage1-config-center` |
+| 历史轮次 | `247bcfa` / run `49119966485` / success |
+| 验收前文档轮次 | `1b61d74` / run `49120724963` / success |
+| 修订后最终轮次 | 本报告所在 Head / 最新 run（见 PR 页面） |
 | 实现与首轮 CI Head | `247bcfa99e9b8a86c3e5c3c93ae794385f3d8426` |
 | Workflow | Windows build |
 | Run | `49119966485` |

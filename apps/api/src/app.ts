@@ -34,6 +34,7 @@ import { resolveChange } from "./changes.js";
 import { ConfigService } from "./config-service.js";
 import { EventHub } from "./events.js";
 import { createFileKeyStore, type KeyCodec } from "./keystore.js";
+import { isLoopbackAddress } from "./loopback.js";
 import { ModelRegistry } from "./models.js";
 import { TaskRunner } from "./runner.js";
 import {
@@ -200,7 +201,10 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     logger: options.logger ?? false,
     bodyLimit: 4 * 1024 * 1024,
     requestTimeout: 0,
-    connectionTimeout: 0
+    connectionTimeout: 0,
+    // Use the socket address for trust decisions. Do not trust
+    // X-Forwarded-For / X-Real-IP, which clients can spoof.
+    trustProxy: false
   });
 
   app.addHook("onClose", async () => {
@@ -215,13 +219,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     const pathname = (request.url.split("?")[0] ?? "").replace(/\/$/, "");
     if (!/^\/api\/v1\/(settings|models|config)(\/|$)/.test(pathname)) return;
     if (pathname === "/api/v1/config/validate") return;
-    const address = request.ip;
-    const loopback =
-      address === undefined ||
-      address === "127.0.0.1" ||
-      address === "::1" ||
-      address === "::ffff:127.0.0.1";
-    if (!loopback) {
+    if (!isLoopbackAddress(request.ip)) {
       throw new HarnessError(
         "config_forbidden",
         "Configuration writes are restricted to loopback clients."

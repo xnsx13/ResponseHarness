@@ -31,17 +31,17 @@ Stage 1 在分支 `feature/stage1-config-center`（基于 `main` 的 `da2a6ce`�
 
 | ID | 要求 | 候选状态 | 分支证据 | 仍缺内容 |
 | --- | --- | --- | --- | --- |
-| A1 | 统一配置中心 | PARTIAL | `packages/core/src/config.ts`、`apps/api/src/config-service.ts`、`/api/v1/config*`、配置中心 UI、9 项配置测试 | 仅全局作用域；无导入导出、审计、回滚 |
+| A1 | 统一配置中心 | PARTIAL | `packages/core/src/config.ts`、`apps/api/src/config-service.ts`、`/api/v1/config*`、配置中心 UI、11 项配置测试 | 仅全局作用域；无导入导出、审计、回滚 |
 | A2 | Prompt 可配置 | DONE（候选） | Prompt CRUD、变量校验、版本、默认/启停、持久化、UI、Agent 实际使用 | 无工作区/会话级覆盖 |
 | A3 | Agent 可配置 | DONE（候选，单 Agent） | Agent CRUD、模型/Prompt/工具权限/能力、默认/启停、任务解析、UI | 多 Agent 仍为 C25，未实现 |
 | A4 | Tool 可配置 | DONE（候选） | 工具视图、启停、风险仅上调、描述覆盖、Agent allowlist、审批保留、API 测试 | 无按工作区/任务的独立作用域 |
 | A5 | Workflow 可配置 | PARTIAL | Workflow 定义、步骤、依赖、环校验、版本、启停、API 与 UI | 无执行器/事件/多 Agent 调度（Stage 1 明确不做） |
 | A6 | 配置版本/迁移 | PARTIAL | `config.version=1`；旧 `store.json` 归一化；默认种子 | 无导入导出、回滚与正式迁移链 |
-| A7 | 配置审计与权限 | PARTIAL | 配置写操作仅限回环地址；非法值与引用校验 | 无变更审计事件、角色/多用户权限 |
+| A7 | 配置审计与权限 | PARTIAL | 配置写操作仅限回环 socket 地址，缺失地址 fail-closed，`trustProxy=false`；非法值与引用校验 | 无变更审计事件、角色/多用户权限 |
 | B11 | DeepSeek 默认模型 | DONE（候选） | 首次启动默认 DeepSeek、无假密钥、缺 Key 提示、Mock/兼容 Provider 切换、默认值测试 | 真实 DeepSeek E2E 仍受 B14 阻塞 |
 | B13 | 模型路由/选择 | PARTIAL | Agent/任务级模型选择、默认模型、启用/禁用、0–5 次可重试包装 | 无步骤级路由、降级链与费用策略 |
 
-本地验证（分支）：`pnpm test` 229 通过、1 跳过；`pnpm typecheck`、`pnpm format:check`、`pnpm build` 通过。Windows CI 已通过（证据见 PR #2），真实 DeepSeek 调用尚未完成；候选状态仍需合并验收后才能转为正式 DONE。
+本地验证（分支）：`pnpm test` 231 通过、1 跳过；`pnpm typecheck`、`pnpm format:check`、`pnpm build` 通过。Windows CI 已通过（证据见 PR #2），真实 DeepSeek 调用尚未完成；候选状态仍需合并验收后才能转为正式 DONE。
 
 ## A. 配置与可扩展核心（7 项）
 

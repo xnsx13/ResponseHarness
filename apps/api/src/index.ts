@@ -3,6 +3,7 @@ export * from "./changes.js";
 export * from "./config-service.js";
 export * from "./events.js";
 export * from "./keystore.js";
+export * from "./loopback.js";
 export * from "./models.js";
 export * from "./runner.js";
 export * from "./schemas.js";

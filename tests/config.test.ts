@@ -1,7 +1,12 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { buildApp, loadSettings, type ModelConfigRecord } from "@response-harness/api";
+import {
+  buildApp,
+  isLoopbackAddress,
+  loadSettings,
+  type ModelConfigRecord
+} from "@response-harness/api";
 import { type ConfigSnapshot, type ModelProvider, type TaskDetail } from "@response-harness/core";
 import {
   assistantText,
@@ -439,6 +444,44 @@ describe("configuration center", () => {
     await app.close();
   });
 
+  it("treats only explicit loopback addresses as trusted config writers", () => {
+    expect(isLoopbackAddress(undefined)).toBe(false);
+    expect(isLoopbackAddress(null)).toBe(false);
+    expect(isLoopbackAddress("")).toBe(false);
+    expect(isLoopbackAddress("   ")).toBe(false);
+    expect(isLoopbackAddress("not-an-ip")).toBe(false);
+    expect(isLoopbackAddress("10.0.0.9")).toBe(false);
+    expect(isLoopbackAddress("192.168.1.10")).toBe(false);
+    expect(isLoopbackAddress("::ffff:10.0.0.9")).toBe(false);
+    expect(isLoopbackAddress("127.0.0.1")).toBe(true);
+    expect(isLoopbackAddress("127.1.2.3")).toBe(true);
+    expect(isLoopbackAddress("::1")).toBe(true);
+    expect(isLoopbackAddress("::ffff:127.0.0.1")).toBe(true);
+  });
+
+  it("ignores spoofable forwarding headers for config writes", async () => {
+    const app = await makeApp();
+
+    const spoofedRemote = await app.inject({
+      method: "POST",
+      url: "/api/v1/config/prompts",
+      remoteAddress: "10.0.0.9",
+      headers: { "x-forwarded-for": "127.0.0.1", "x-real-ip": "127.0.0.1" },
+      payload: { name: "Spoofed", template: "Spoofed {{task}}" }
+    });
+    expect(spoofedRemote.statusCode).toBe(403);
+    expect(spoofedRemote.json().error.code).toBe("config_forbidden");
+
+    const spoofedLocal = await app.inject({
+      method: "POST",
+      url: "/api/v1/config/prompts",
+      headers: { "x-forwarded-for": "10.0.0.9", "x-real-ip": "10.0.0.9" },
+      payload: { name: "Local", template: "Local {{task}}" }
+    });
+    expect(spoofedLocal.statusCode).toBe(201);
+    await app.close();
+  });
+
   it("does not expose API keys through configuration and blocks remote writes", async () => {
     const app = await makeApp();
 
@@ -464,6 +507,7 @@ describe("configuration center", () => {
       method: "PUT",
       url: "/api/v1/config/prompts/anything",
       remoteAddress: "10.0.0.9",
+      headers: { "x-forwarded-for": "127.0.0.1" },
       payload: { name: "Remote", template: "nope" }
     });
     expect(remote.statusCode).toBe(403);
