@@ -1,0 +1,324 @@
+import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import fs from "node:fs/promises";
+import path from "node:path";
+import type {
+  AgentBudget,
+  SessionInfo,
+  TaskEvent,
+  TaskEventType,
+  TaskInfo,
+  ToolPolicy
+} from "@response-harness/core";
+
+export interface ModelConfigRecord {
+  id: string;
+  label: string;
+  kind: "openai-compatible" | "mock";
+  baseUrl: string;
+  model: string;
+  temperature: number;
+  timeoutMs: number;
+  isDefault: boolean;
+  createdAt: number;
+}
+
+export interface StoreSettings {
+  toolPolicy: ToolPolicy;
+  /** Tool names auto-approved per workspace id (allow_always). */
+  autoApproved: Record<string, string[]>;
+}
+
+export interface StoreData {
+  version: 1;
+  sessions: SessionInfo[];
+  tasks: TaskInfo[];
+  modelConfigs: ModelConfigRecord[];
+  settings: StoreSettings;
+}
+
+function emptyData(): StoreData {
+  return {
+    version: 1,
+    sessions: [],
+    tasks: [],
+    modelConfigs: [],
+    settings: { toolPolicy: "ask", autoApproved: {} }
+  };
+}
+
+export interface CreateTaskInput {
+  sessionId: string;
+  workspaceId: string;
+  modelId: string | null;
+  prompt: string;
+  budget: AgentBudget;
+}
+
+/**
+ * File-backed persistence for a single local instance: `store.json` holds
+ * sessions, task metadata, model configs and settings; task events are
+ * appended to `events/<taskId>.jsonl` so they survive restarts and can be
+ * replayed for SSE reconnection.
+ */
+export class Store {
+  private data: StoreData = emptyData();
+  private readonly storeFile: string;
+  private readonly eventsDir: string;
+  private readonly seqByTask = new Map<string, number>();
+  private readonly appendChains = new Map<string, Promise<void>>();
+  private saveChain: Promise<void> = Promise.resolve();
+  private fresh = true;
+
+  constructor(private readonly dataDir: string) {
+    this.storeFile = path.join(dataDir, "store.json");
+    this.eventsDir = path.join(dataDir, "events");
+  }
+
+  /** True until a previously saved store has been loaded. */
+  get isNew(): boolean {
+    return this.fresh;
+  }
+
+  async init(): Promise<void> {
+    await fs.mkdir(this.eventsDir, { recursive: true });
+    try {
+      const raw = await fs.readFile(this.storeFile, "utf8");
+      const parsed = JSON.parse(raw) as StoreData;
+      if (parsed && parsed.version === 1) {
+        this.fresh = false;
+        this.data = {
+          version: 1,
+          sessions: Array.isArray(parsed.sessions) ? parsed.sessions : [],
+          tasks: Array.isArray(parsed.tasks) ? parsed.tasks : [],
+          modelConfigs: Array.isArray(parsed.modelConfigs) ? parsed.modelConfigs : [],
+          settings: {
+            toolPolicy: parsed.settings?.toolPolicy ?? "ask",
+            autoApproved: parsed.settings?.autoApproved ?? {}
+          }
+        };
+      }
+    } catch {
+      // First run: start from an empty store.
+    }
+  }
+
+  get settings(): StoreSettings {
+    return this.data.settings;
+  }
+
+  async updateSettings(patch: Partial<StoreSettings>): Promise<StoreSettings> {
+    this.data.settings = { ...this.data.settings, ...patch };
+    await this.save();
+    return this.data.settings;
+  }
+
+  save(): Promise<void> {
+    this.saveChain = this.saveChain.then(async () => {
+      const temporary = `${this.storeFile}.tmp`;
+      await fs.writeFile(temporary, JSON.stringify(this.data, null, 2), "utf8");
+      await fs.rename(temporary, this.storeFile);
+    });
+    return this.saveChain;
+  }
+
+  /* Sessions */
+
+  listSessions(): SessionInfo[] {
+    return [...this.data.sessions].sort((left, right) => right.updatedAt - left.updatedAt);
+  }
+
+  getSession(id: string): SessionInfo | undefined {
+    return this.data.sessions.find((session) => session.id === id);
+  }
+
+  createSession(input: {
+    title: string;
+    workspaceId: string;
+    modelId: string | null;
+  }): SessionInfo {
+    const now = Date.now();
+    const session: SessionInfo = {
+      id: randomUUID(),
+      title: input.title,
+      workspaceId: input.workspaceId,
+      modelId: input.modelId,
+      createdAt: now,
+      updatedAt: now
+    };
+    this.data.sessions.unshift(session);
+    return session;
+  }
+
+  async touchSession(id: string, patch: Partial<SessionInfo> = {}): Promise<void> {
+    const session = this.getSession(id);
+    if (!session) return;
+    Object.assign(session, patch, { updatedAt: Date.now() });
+    await this.save();
+  }
+
+  async deleteSession(id: string): Promise<string[]> {
+    const taskIds = this.data.tasks.filter((task) => task.sessionId === id).map((task) => task.id);
+    this.data.sessions = this.data.sessions.filter((session) => session.id !== id);
+    this.data.tasks = this.data.tasks.filter((task) => task.sessionId !== id);
+    for (const taskId of taskIds) await this.deleteEvents(taskId);
+    await this.save();
+    return taskIds;
+  }
+
+  /* Tasks */
+
+  createTask(input: CreateTaskInput): TaskInfo {
+    const now = Date.now();
+    const task: TaskInfo = {
+      id: randomUUID(),
+      sessionId: input.sessionId,
+      workspaceId: input.workspaceId,
+      modelId: input.modelId,
+      prompt: input.prompt,
+      state: "queued",
+      createdAt: now,
+      updatedAt: now,
+      startedAt: null,
+      finishedAt: null,
+      budget: input.budget,
+      lastSeq: 0
+    };
+    this.data.tasks.push(task);
+    return task;
+  }
+
+  getTask(id: string): TaskInfo | undefined {
+    return this.data.tasks.find((task) => task.id === id);
+  }
+
+  listTasks(sessionId: string): TaskInfo[] {
+    return this.data.tasks
+      .filter((task) => task.sessionId === sessionId)
+      .sort((left, right) => left.createdAt - right.createdAt);
+  }
+
+  listAllTasks(): TaskInfo[] {
+    return [...this.data.tasks];
+  }
+
+  async updateTask(id: string, patch: Partial<TaskInfo>): Promise<TaskInfo | undefined> {
+    const task = this.getTask(id);
+    if (!task) return undefined;
+    Object.assign(task, patch, { updatedAt: Date.now() });
+    await this.save();
+    return task;
+  }
+
+  /* Events */
+
+  private eventsFile(taskId: string): string {
+    return path.join(this.eventsDir, `${taskId}.jsonl`);
+  }
+
+  readEvents(taskId: string, afterSeq = 0): TaskEvent[] {
+    return this.readEventsSync(taskId, afterSeq);
+  }
+
+  private readEventsSync(taskId: string, afterSeq: number): TaskEvent[] {
+    const file = this.eventsFile(taskId);
+    let raw: string;
+    try {
+      raw = readFileSync(file, "utf8");
+    } catch {
+      return [];
+    }
+    const events: TaskEvent[] = [];
+    for (const line of raw.split("\n")) {
+      if (line.trim() === "") continue;
+      try {
+        const event = JSON.parse(line) as TaskEvent;
+        if (event.seq > afterSeq) events.push(event);
+      } catch {
+        // Ignore a partially written trailing line.
+      }
+    }
+    return events;
+  }
+
+  lastSeq(taskId: string): number {
+    const cached = this.seqByTask.get(taskId);
+    if (cached !== undefined) return cached;
+    const events = this.readEventsSync(taskId, 0);
+    const last = events.length > 0 ? (events[events.length - 1]?.seq ?? 0) : 0;
+    this.seqByTask.set(taskId, last);
+    return last;
+  }
+
+  appendEvent(
+    taskId: string,
+    type: TaskEventType,
+    payload: Record<string, unknown>
+  ): Promise<TaskEvent> {
+    const previous = this.appendChains.get(taskId) ?? Promise.resolve();
+    const next = previous.then(async () => {
+      const seq = this.lastSeq(taskId) + 1;
+      const event: TaskEvent = { taskId, seq, type, ts: Date.now(), payload };
+      this.seqByTask.set(taskId, seq);
+      await fs.appendFile(this.eventsFile(taskId), `${JSON.stringify(event)}\n`, "utf8");
+      const task = this.getTask(taskId);
+      if (task) task.lastSeq = seq;
+      return event;
+    });
+    this.appendChains.set(
+      taskId,
+      next.then(
+        () => undefined,
+        () => undefined
+      )
+    );
+    return next;
+  }
+
+  async deleteEvents(taskId: string): Promise<void> {
+    this.seqByTask.delete(taskId);
+    this.appendChains.delete(taskId);
+    await fs.rm(this.eventsFile(taskId), { force: true });
+  }
+
+  /* Model configs */
+
+  listModelConfigs(): ModelConfigRecord[] {
+    return [...this.data.modelConfigs].sort((left, right) => left.createdAt - right.createdAt);
+  }
+
+  getModelConfig(id: string): ModelConfigRecord | undefined {
+    return this.data.modelConfigs.find((config) => config.id === id);
+  }
+
+  async addModelConfig(record: ModelConfigRecord): Promise<ModelConfigRecord> {
+    if (record.isDefault) {
+      for (const config of this.data.modelConfigs) config.isDefault = false;
+    }
+    this.data.modelConfigs.push(record);
+    await this.save();
+    return record;
+  }
+
+  async updateModelConfig(
+    id: string,
+    patch: Partial<ModelConfigRecord>
+  ): Promise<ModelConfigRecord | undefined> {
+    const config = this.getModelConfig(id);
+    if (!config) return undefined;
+    if (patch.isDefault) {
+      for (const other of this.data.modelConfigs) other.isDefault = false;
+    }
+    Object.assign(config, patch);
+    await this.save();
+    return config;
+  }
+
+  async removeModelConfig(id: string): Promise<boolean> {
+    const before = this.data.modelConfigs.length;
+    this.data.modelConfigs = this.data.modelConfigs.filter((config) => config.id !== id);
+    if (this.data.modelConfigs.length === before) return false;
+    await this.save();
+    return true;
+  }
+}
