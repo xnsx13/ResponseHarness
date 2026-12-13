@@ -11,6 +11,7 @@ import {
   type TaskState
 } from "@response-harness/core";
 import { createCommandTool, createGitTools, createWorkspaceTools } from "@response-harness/tools";
+import type { ConfigService } from "./config-service.js";
 import type { EventHub } from "./events.js";
 import type { ModelRegistry } from "./models.js";
 import type { ApiSettings } from "./settings.js";
@@ -31,6 +32,7 @@ export interface TaskRunnerDeps {
   store: Store;
   hub: EventHub;
   models: ModelRegistry;
+  config: ConfigService;
   gitAvailable: boolean;
 }
 
@@ -191,7 +193,7 @@ export class TaskRunner {
   }
 
   private async run(task: TaskInfo, entry: ActiveTask): Promise<void> {
-    const { settings, store, models, gitAvailable } = this.deps;
+    const { settings, store, models, config, gitAvailable } = this.deps;
 
     try {
       await this.record(task.id, "task.started", {});
@@ -200,26 +202,41 @@ export class TaskRunner {
 
       const workspace = workspacePath(settings.workspaceRoot, task.workspaceId);
       await assertWorkspaceDirectory(workspace);
-      const { provider } = await models.resolve(task.modelId);
+      const { provider, record } = await models.resolve(task.modelId);
+      const resolvedAgent = config.resolveAgent(task.agentId);
 
-      const registry = new ToolRegistry();
+      const baseRegistry = new ToolRegistry();
       for (const tool of createWorkspaceTools(workspace, settings.toolLimits).entries()) {
-        registry.register(tool);
+        baseRegistry.register(tool);
       }
       if (gitAvailable) {
         const gitTools = createGitTools(workspace, {
           gitPath: settings.gitPath,
           maxOutputBytes: settings.toolLimits.maxDiffBytes
         });
-        for (const tool of gitTools.entries()) registry.register(tool);
+        for (const tool of gitTools.entries()) baseRegistry.register(tool);
       }
       if (settings.allowCommands) {
         for (const tool of createCommandTool(workspace, settings.toolLimits).entries()) {
-          registry.register(tool);
+          baseRegistry.register(tool);
         }
       }
+      const registry = config.applyToolConfig(baseRegistry, resolvedAgent.agent);
+      const systemPrompt = config.systemPrompt(resolvedAgent, {
+        workspace: task.workspaceId,
+        task: task.prompt,
+        model: record.model
+      });
 
-      const agent = new Agent({ provider, tools: registry, budget: task.budget });
+      const agent = new Agent({
+        provider,
+        tools: registry,
+        budget: task.budget,
+        systemPrompt,
+        ...(resolvedAgent.agent.allowedTools === null
+          ? {}
+          : { allowedTools: resolvedAgent.agent.allowedTools })
+      });
       const result = await agent.run(task.prompt, {
         taskId: task.id,
         signal: entry.controller.signal,

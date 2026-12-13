@@ -56,6 +56,11 @@ export interface ModelConfigInfo {
   model: string;
   temperature: number;
   timeoutMs: number;
+  enabled: boolean;
+  capabilities: string[];
+  maxRetries: number;
+  topP?: number;
+  maxOutputTokens?: number;
   hasKey: boolean;
   isDefault: boolean;
   createdAt: number;
@@ -70,6 +75,11 @@ export interface UpsertModelRequest {
   apiKey?: string;
   temperature?: number;
   timeoutMs?: number;
+  enabled?: boolean;
+  capabilities?: string[];
+  maxRetries?: number;
+  topP?: number;
+  maxOutputTokens?: number;
   isDefault?: boolean;
 }
 
@@ -107,6 +117,7 @@ export interface CreateTaskRequest {
   workspaceId: string;
   prompt: string;
   modelId?: string;
+  agentId?: string;
   options?: TaskOptions;
 }
 
@@ -117,6 +128,7 @@ export interface TaskInfo {
   sessionId: string;
   workspaceId: string;
   modelId: string | null;
+  agentId: string | null;
   prompt: string;
   state: TaskState;
   createdAt: number;
@@ -219,6 +231,7 @@ export interface HealthInfo {
     kind: string;
     model: string;
     configured: boolean;
+    hasKey?: boolean;
   };
   limits: RuntimeLimits;
   settings: RuntimeSettings;

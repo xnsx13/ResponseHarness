@@ -4,12 +4,18 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import type {
   AgentBudget,
+  AgentConfig,
+  ConfigCenterData,
+  PromptConfig,
   SessionInfo,
   TaskEvent,
   TaskEventType,
   TaskInfo,
-  ToolPolicy
+  ToolConfigRecord,
+  ToolPolicy,
+  WorkflowConfig
 } from "@response-harness/core";
+import { emptyConfigCenter } from "@response-harness/core";
 
 export interface ModelConfigRecord {
   id: string;
@@ -19,6 +25,11 @@ export interface ModelConfigRecord {
   model: string;
   temperature: number;
   timeoutMs: number;
+  enabled: boolean;
+  capabilities: string[];
+  maxRetries: number;
+  topP?: number;
+  maxOutputTokens?: number;
   isDefault: boolean;
   createdAt: number;
 }
@@ -35,6 +46,7 @@ export interface StoreData {
   tasks: TaskInfo[];
   modelConfigs: ModelConfigRecord[];
   settings: StoreSettings;
+  config: ConfigCenterData;
 }
 
 function emptyData(): StoreData {
@@ -43,7 +55,21 @@ function emptyData(): StoreData {
     sessions: [],
     tasks: [],
     modelConfigs: [],
-    settings: { toolPolicy: "ask", autoApproved: {} }
+    settings: { toolPolicy: "ask", autoApproved: {} },
+    config: emptyConfigCenter()
+  };
+}
+
+function normalizeConfig(raw: unknown): ConfigCenterData {
+  if (raw === null || typeof raw !== "object") return emptyConfigCenter();
+  const candidate = raw as Partial<ConfigCenterData>;
+  if (candidate.version !== 1) return emptyConfigCenter();
+  return {
+    version: 1,
+    prompts: Array.isArray(candidate.prompts) ? candidate.prompts : [],
+    agents: Array.isArray(candidate.agents) ? candidate.agents : [],
+    tools: Array.isArray(candidate.tools) ? candidate.tools : [],
+    workflows: Array.isArray(candidate.workflows) ? candidate.workflows : []
   };
 }
 
@@ -51,6 +77,7 @@ export interface CreateTaskInput {
   sessionId: string;
   workspaceId: string;
   modelId: string | null;
+  agentId?: string | null;
   prompt: string;
   budget: AgentBudget;
 }
@@ -144,15 +171,26 @@ export class Store {
       version: 1,
       sessions: Array.isArray(parsed.sessions) ? parsed.sessions : [],
       tasks: Array.isArray(parsed.tasks) ? parsed.tasks : [],
-      modelConfigs: Array.isArray(parsed.modelConfigs) ? parsed.modelConfigs : [],
+      modelConfigs: Array.isArray(parsed.modelConfigs)
+        ? parsed.modelConfigs.map((model) => ({
+            ...model,
+            enabled: model.enabled ?? true,
+            capabilities: Array.isArray(model.capabilities) ? model.capabilities : [],
+            maxRetries: model.maxRetries ?? 0
+          }))
+        : [],
       settings: {
         toolPolicy: parsed.settings?.toolPolicy ?? "ask",
         autoApproved:
           parsed.settings?.autoApproved && typeof parsed.settings.autoApproved === "object"
             ? parsed.settings.autoApproved
             : {}
-      }
+      },
+      config: normalizeConfig(parsed.config)
     };
+    for (const task of this.data.tasks) {
+      if (task.agentId === undefined) task.agentId = null;
+    }
   }
 
   get settings(): StoreSettings {
@@ -235,6 +273,7 @@ export class Store {
       sessionId: input.sessionId,
       workspaceId: input.workspaceId,
       modelId: input.modelId,
+      agentId: input.agentId ?? null,
       prompt: input.prompt,
       state: "queued",
       createdAt: now,
@@ -378,6 +417,135 @@ export class Store {
     const before = this.data.modelConfigs.length;
     this.data.modelConfigs = this.data.modelConfigs.filter((config) => config.id !== id);
     if (this.data.modelConfigs.length === before) return false;
+    await this.save();
+    return true;
+  }
+  /* Stage 1 configuration center */
+
+  get config(): ConfigCenterData {
+    return this.data.config;
+  }
+
+  listPrompts(): PromptConfig[] {
+    return [...this.data.config.prompts].sort((left, right) => left.createdAt - right.createdAt);
+  }
+
+  getPrompt(id: string): PromptConfig | undefined {
+    return this.data.config.prompts.find((prompt) => prompt.id === id);
+  }
+
+  async addPrompt(prompt: PromptConfig): Promise<PromptConfig> {
+    if (prompt.isDefault) {
+      for (const other of this.data.config.prompts) other.isDefault = false;
+    }
+    this.data.config.prompts.push(prompt);
+    await this.save();
+    return prompt;
+  }
+
+  async updatePrompt(id: string, prompt: PromptConfig): Promise<PromptConfig | undefined> {
+    const index = this.data.config.prompts.findIndex((item) => item.id === id);
+    if (index < 0) return undefined;
+    if (prompt.isDefault) {
+      for (const other of this.data.config.prompts) {
+        if (other.id !== id) other.isDefault = false;
+      }
+    }
+    this.data.config.prompts[index] = prompt;
+    await this.save();
+    return prompt;
+  }
+
+  async removePrompt(id: string): Promise<boolean> {
+    const before = this.data.config.prompts.length;
+    this.data.config.prompts = this.data.config.prompts.filter((prompt) => prompt.id !== id);
+    if (this.data.config.prompts.length === before) return false;
+    await this.save();
+    return true;
+  }
+
+  listAgents(): AgentConfig[] {
+    return [...this.data.config.agents].sort((left, right) => left.createdAt - right.createdAt);
+  }
+
+  getAgent(id: string): AgentConfig | undefined {
+    return this.data.config.agents.find((agent) => agent.id === id);
+  }
+
+  async addAgent(agent: AgentConfig): Promise<AgentConfig> {
+    if (agent.isDefault) {
+      for (const other of this.data.config.agents) other.isDefault = false;
+    }
+    this.data.config.agents.push(agent);
+    await this.save();
+    return agent;
+  }
+
+  async updateAgent(id: string, agent: AgentConfig): Promise<AgentConfig | undefined> {
+    const index = this.data.config.agents.findIndex((item) => item.id === id);
+    if (index < 0) return undefined;
+    if (agent.isDefault) {
+      for (const other of this.data.config.agents) {
+        if (other.id !== id) other.isDefault = false;
+      }
+    }
+    this.data.config.agents[index] = agent;
+    await this.save();
+    return agent;
+  }
+
+  async removeAgent(id: string): Promise<boolean> {
+    const before = this.data.config.agents.length;
+    this.data.config.agents = this.data.config.agents.filter((agent) => agent.id !== id);
+    if (this.data.config.agents.length === before) return false;
+    await this.save();
+    return true;
+  }
+
+  listToolConfigs(): ToolConfigRecord[] {
+    return [...this.data.config.tools].sort((left, right) => left.name.localeCompare(right.name));
+  }
+
+  getToolConfig(name: string): ToolConfigRecord | undefined {
+    return this.data.config.tools.find((tool) => tool.name === name);
+  }
+
+  async upsertToolConfig(tool: ToolConfigRecord): Promise<ToolConfigRecord> {
+    const index = this.data.config.tools.findIndex((item) => item.name === tool.name);
+    if (index >= 0) this.data.config.tools[index] = tool;
+    else this.data.config.tools.push(tool);
+    await this.save();
+    return tool;
+  }
+
+  listWorkflows(): WorkflowConfig[] {
+    return [...this.data.config.workflows].sort((left, right) => left.createdAt - right.createdAt);
+  }
+
+  getWorkflow(id: string): WorkflowConfig | undefined {
+    return this.data.config.workflows.find((workflow) => workflow.id === id);
+  }
+
+  async addWorkflow(workflow: WorkflowConfig): Promise<WorkflowConfig> {
+    this.data.config.workflows.push(workflow);
+    await this.save();
+    return workflow;
+  }
+
+  async updateWorkflow(id: string, workflow: WorkflowConfig): Promise<WorkflowConfig | undefined> {
+    const index = this.data.config.workflows.findIndex((item) => item.id === id);
+    if (index < 0) return undefined;
+    this.data.config.workflows[index] = workflow;
+    await this.save();
+    return workflow;
+  }
+
+  async removeWorkflow(id: string): Promise<boolean> {
+    const before = this.data.config.workflows.length;
+    this.data.config.workflows = this.data.config.workflows.filter(
+      (workflow) => workflow.id !== id
+    );
+    if (this.data.config.workflows.length === before) return false;
     await this.save();
     return true;
   }

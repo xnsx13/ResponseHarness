@@ -31,18 +31,24 @@ import {
   writeTextFile
 } from "@response-harness/tools";
 import { resolveChange } from "./changes.js";
+import { ConfigService } from "./config-service.js";
 import { EventHub } from "./events.js";
 import { createFileKeyStore, type KeyCodec } from "./keystore.js";
 import { ModelRegistry } from "./models.js";
 import { TaskRunner } from "./runner.js";
 import {
+  agentConfigInputSchema,
   approvalSchema,
   changeSchema,
+  configValidateSchema,
   createSessionSchema,
   createTaskSchema,
   createWorkspaceSchema,
+  promptConfigInputSchema,
+  toolConfigInputSchema,
   updateSettingsSchema,
   upsertModelSchema,
+  workflowConfigInputSchema,
   workspaceIdSchema,
   writeFileSchema
 } from "./schemas.js";
@@ -92,6 +98,10 @@ const STATUS_BY_CODE: Record<ErrorCode, number> = {
   provider_network: 502,
   provider_invalid_response: 502,
   provider_truncated: 502,
+  config_invalid: 400,
+  config_in_use: 409,
+  config_unavailable: 503,
+  config_forbidden: 403,
   tool_unknown: 400,
   tool_denied: 403,
   tool_invalid_input: 400,
@@ -181,7 +191,9 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
 
   const hub = new EventHub();
   const gitAvailable = options.gitAvailable ?? (await probeGit(settings.gitPath));
-  const runner = new TaskRunner({ settings, store, hub, models, gitAvailable });
+  const config = new ConfigService(store, models, settings, { gitAvailable });
+  await config.seed();
+  const runner = new TaskRunner({ settings, store, hub, models, config, gitAvailable });
   await runner.recoverInterrupted();
 
   const app = Fastify({
@@ -193,6 +205,28 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
 
   app.addHook("onClose", async () => {
     await runner.shutdown();
+  });
+
+  // Configuration changes contain model endpoints and tool policy. The API is
+  // local-first and has no account system yet, so reject configuration writes
+  // from non-loopback clients instead of pretending there is real auth.
+  app.addHook("preHandler", async (request) => {
+    if (!["POST", "PUT", "PATCH", "DELETE"].includes(request.method)) return;
+    const pathname = (request.url.split("?")[0] ?? "").replace(/\/$/, "");
+    if (!/^\/api\/v1\/(settings|models|config)(\/|$)/.test(pathname)) return;
+    if (pathname === "/api/v1/config/validate") return;
+    const address = request.ip;
+    const loopback =
+      address === undefined ||
+      address === "127.0.0.1" ||
+      address === "::1" ||
+      address === "::ffff:127.0.0.1";
+    if (!loopback) {
+      throw new HarnessError(
+        "config_forbidden",
+        "Configuration writes are restricted to loopback clients."
+      );
+    }
   });
 
   app.setErrorHandler((error, request, reply) => {
@@ -259,7 +293,8 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
       provider: {
         kind: record?.kind ?? settings.providerKind,
         model: record?.model ?? "",
-        configured: record !== undefined
+        configured: record !== undefined,
+        hasKey: record ? (await keys.get(record.id)) !== null : false
       },
       limits: {
         ...settings.budget,
@@ -290,6 +325,68 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     const body = parseBody(updateSettingsSchema, request.body);
     const updated = await store.updateSettings({ toolPolicy: body.toolPolicy });
     return { toolPolicy: updated.toolPolicy };
+  });
+
+  /* Stage 1 configuration center */
+
+  app.get("/api/v1/config", async () => config.snapshot());
+  app.get("/api/v1/config/status", async () => ({
+    ...(await config.status()),
+    keyStorage: keys.describe()
+  }));
+  app.get("/api/v1/providers", async () => ({ providers: config.providers() }));
+
+  app.post("/api/v1/config/validate", async (request) => {
+    const body = parseBody(configValidateSchema, request.body);
+    return config.validate(body.section, body.value);
+  });
+
+  app.get("/api/v1/config/prompts", async () => ({ prompts: store.listPrompts() }));
+  app.post("/api/v1/config/prompts", async (request, reply) => {
+    const body = parseBody(promptConfigInputSchema, request.body);
+    return reply.code(201).send(await config.createPrompt(body));
+  });
+  app.put("/api/v1/config/prompts/:id", async (request) => {
+    const body = parseBody(promptConfigInputSchema, request.body);
+    return config.updatePrompt(param(request, "id"), body);
+  });
+  app.delete("/api/v1/config/prompts/:id", async (request, reply) => {
+    await config.removePrompt(param(request, "id"));
+    return reply.code(204).send();
+  });
+
+  app.get("/api/v1/config/agents", async () => ({ agents: store.listAgents() }));
+  app.post("/api/v1/config/agents", async (request, reply) => {
+    const body = parseBody(agentConfigInputSchema, request.body);
+    return reply.code(201).send(await config.createAgent(body));
+  });
+  app.put("/api/v1/config/agents/:id", async (request) => {
+    const body = parseBody(agentConfigInputSchema, request.body);
+    return config.updateAgent(param(request, "id"), body);
+  });
+  app.delete("/api/v1/config/agents/:id", async (request, reply) => {
+    await config.removeAgent(param(request, "id"));
+    return reply.code(204).send();
+  });
+
+  app.get("/api/v1/config/tools", async () => ({ tools: config.toolViewsForApi() }));
+  app.put("/api/v1/config/tools/:name", async (request) => {
+    const body = parseBody(toolConfigInputSchema, request.body);
+    return config.updateTool(param(request, "name"), body);
+  });
+
+  app.get("/api/v1/config/workflows", async () => ({ workflows: store.listWorkflows() }));
+  app.post("/api/v1/config/workflows", async (request, reply) => {
+    const body = parseBody(workflowConfigInputSchema, request.body);
+    return reply.code(201).send(await config.createWorkflow(body));
+  });
+  app.put("/api/v1/config/workflows/:id", async (request) => {
+    const body = parseBody(workflowConfigInputSchema, request.body);
+    return config.updateWorkflow(param(request, "id"), body);
+  });
+  app.delete("/api/v1/config/workflows/:id", async (request, reply) => {
+    await config.removeWorkflow(param(request, "id"));
+    return reply.code(204).send();
   });
 
   /* Workspaces, files and git */
@@ -407,7 +504,9 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   app.post("/api/v1/tasks", async (request, reply) => {
     const body = parseBody(createTaskSchema, request.body);
     await requireWorkspace(body.workspaceId);
-    await models.resolve(body.modelId ?? null);
+    const resolvedAgent = config.resolveAgent(body.agentId);
+    const effectiveModelId = body.modelId ?? resolvedAgent.agent.modelId ?? null;
+    await models.resolve(effectiveModelId);
 
     let sessionId = body.sessionId;
     if (sessionId) {
@@ -420,7 +519,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
       const session = store.createSession({
         title: body.prompt.trim().slice(0, 40) || "新会话",
         workspaceId: body.workspaceId,
-        modelId: body.modelId ?? models.defaultId()
+        modelId: effectiveModelId ?? models.defaultId()
       });
       sessionId = session.id;
     }
@@ -428,7 +527,8 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     const task = store.createTask({
       sessionId,
       workspaceId: body.workspaceId,
-      modelId: body.modelId ?? models.defaultId(),
+      modelId: effectiveModelId ?? models.defaultId(),
+      agentId: resolvedAgent.agent.id,
       prompt: body.prompt,
       budget: clampBudget(settings.budget, body.options)
     });

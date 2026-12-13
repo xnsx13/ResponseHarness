@@ -110,8 +110,9 @@ function reducer(state: State, action: Action): State {
   switch (action.type) {
     case "bootstrap/success": {
       const workspaceIds = new Set(action.workspaces.map((workspace) => workspace.id));
-      const modelIds = new Set(action.models.map((model) => model.id));
-      const defaultModel = action.models.find((model) => model.isDefault) ?? action.models[0];
+      const enabledModels = action.models.filter((model) => model.enabled);
+      const enabledModelIds = new Set(enabledModels.map((model) => model.id));
+      const defaultModel = enabledModels.find((model) => model.isDefault) ?? enabledModels[0];
       return {
         ...state,
         health: action.health,
@@ -123,7 +124,7 @@ function reducer(state: State, action: Action): State {
         workspaceId: workspaceIds.has(state.workspaceId)
           ? state.workspaceId
           : (action.workspaces[0]?.id ?? ""),
-        modelId: modelIds.has(state.modelId) ? state.modelId : (defaultModel?.id ?? ""),
+        modelId: enabledModelIds.has(state.modelId) ? state.modelId : (defaultModel?.id ?? ""),
         maxSteps:
           state.maxSteps !== null && state.maxSteps <= action.health.limits.maxSteps
             ? state.maxSteps
@@ -135,12 +136,13 @@ function reducer(state: State, action: Action): State {
     case "sessions/set":
       return { ...state, sessions: action.sessions };
     case "models/set": {
-      const modelIds = new Set(action.models.map((model) => model.id));
-      const fallback = action.models.find((model) => model.isDefault) ?? action.models[0];
+      const enabledModels = action.models.filter((model) => model.enabled);
+      const enabledModelIds = new Set(enabledModels.map((model) => model.id));
+      const fallback = enabledModels.find((model) => model.isDefault) ?? enabledModels[0];
       return {
         ...state,
         models: action.models,
-        modelId: modelIds.has(state.modelId) ? state.modelId : (fallback?.id ?? "")
+        modelId: enabledModelIds.has(state.modelId) ? state.modelId : (fallback?.id ?? "")
       };
     }
     case "settings/set":

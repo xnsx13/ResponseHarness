@@ -8,10 +8,10 @@ import {
   type UpsertModelRequest
 } from "@response-harness/core";
 import {
-  DeepSeekProvider,
+  createDefaultProviderRegistry,
   normalizeDeepSeekBaseUrl,
-  OpenAICompatibleProvider,
-  ScriptedProvider
+  ProviderRegistry,
+  withRetries
 } from "@response-harness/provider";
 import type { KeyStore } from "./keystore.js";
 import type { ApiSettings } from "./settings.js";
@@ -20,6 +20,8 @@ import type { ModelConfigRecord, Store } from "./store.js";
 export interface ModelRegistryOptions {
   /** Overrides provider construction; used by tests. */
   createProvider?: (record: ModelConfigRecord) => ModelProvider;
+  /** Replaces the adapter registry; used by tests and future plugins. */
+  providers?: ProviderRegistry;
 }
 
 /** Turns a provider failure into an actionable, user-facing connection test message. */
@@ -52,12 +54,25 @@ export function describeModelTestFailure(error: unknown): string {
 }
 
 export class ModelRegistry {
+  private readonly providers: ProviderRegistry;
+
   constructor(
     private readonly store: Store,
     private readonly keys: KeyStore,
     private readonly settings: ApiSettings,
     private readonly options: ModelRegistryOptions = {}
-  ) {}
+  ) {
+    this.providers = options.providers ?? createDefaultProviderRegistry();
+  }
+
+  private descriptorFor(kind: ModelConfigRecord["kind"]) {
+    return this.providers.descriptors().find((descriptor) => descriptor.kind === kind);
+  }
+
+  private capabilitiesFor(kind: ModelConfigRecord["kind"], capabilities?: string[]): string[] {
+    if (capabilities && capabilities.length > 0) return [...new Set(capabilities)];
+    return this.descriptorFor(kind)?.capabilities ?? ["chat"];
+  }
 
   /** Creates the default model from the environment on first run. */
   async seed(): Promise<void> {
@@ -72,6 +87,9 @@ export class ModelRegistry {
       model: seed.model,
       temperature: seed.temperature,
       timeoutMs: seed.timeoutMs,
+      enabled: true,
+      capabilities: this.capabilitiesFor(seed.kind),
+      maxRetries: 1,
       isDefault: true,
       createdAt: Date.now()
     };
@@ -88,6 +106,11 @@ export class ModelRegistry {
       model: record.model,
       temperature: record.temperature,
       timeoutMs: record.timeoutMs,
+      enabled: record.enabled ?? true,
+      capabilities: record.capabilities ?? this.capabilitiesFor(record.kind),
+      maxRetries: record.maxRetries ?? 0,
+      ...(record.topP === undefined ? {} : { topP: record.topP }),
+      ...(record.maxOutputTokens === undefined ? {} : { maxOutputTokens: record.maxOutputTokens }),
       hasKey: (await this.keys.get(record.id)) !== null,
       isDefault: record.isDefault,
       createdAt: record.createdAt
@@ -99,12 +122,20 @@ export class ModelRegistry {
   }
 
   defaultId(): string | null {
-    const configs = this.store.listModelConfigs();
+    const configs = this.store.listModelConfigs().filter((config) => config.enabled !== false);
     return (configs.find((config) => config.isDefault) ?? configs[0])?.id ?? null;
+  }
+
+  providerCatalog() {
+    return this.providers.descriptors();
   }
 
   async create(request: UpsertModelRequest): Promise<ModelConfigInfo> {
     const kind = request.kind ?? "openai-compatible";
+    const enabled = request.enabled ?? true;
+    if (request.isDefault === true && !enabled) {
+      throw new HarnessError("config_invalid", "A disabled model cannot be the default model.");
+    }
     const baseUrl =
       kind === "deepseek"
         ? normalizeDeepSeekBaseUrl(request.baseUrl)
@@ -124,6 +155,13 @@ export class ModelRegistry {
       model: request.model.trim(),
       temperature: request.temperature ?? 0.2,
       timeoutMs: request.timeoutMs ?? 60_000,
+      enabled,
+      capabilities: this.capabilitiesFor(kind, request.capabilities),
+      maxRetries: Math.max(0, Math.min(5, request.maxRetries ?? 0)),
+      ...(request.topP === undefined ? {} : { topP: request.topP }),
+      ...(request.maxOutputTokens === undefined
+        ? {}
+        : { maxOutputTokens: request.maxOutputTokens }),
       isDefault,
       createdAt: Date.now()
     };
@@ -151,6 +189,10 @@ export class ModelRegistry {
       );
     }
 
+    const enabled = request.enabled ?? existing.enabled ?? true;
+    if (request.isDefault === true && !enabled) {
+      throw new HarnessError("config_invalid", "A disabled model cannot be the default model.");
+    }
     const updated = await this.store.updateModelConfig(id, {
       label: request.label.trim(),
       kind,
@@ -158,6 +200,25 @@ export class ModelRegistry {
       model: request.model.trim(),
       temperature: request.temperature ?? existing.temperature,
       timeoutMs: request.timeoutMs ?? existing.timeoutMs,
+      enabled,
+      capabilities:
+        request.capabilities === undefined
+          ? (existing.capabilities ?? this.capabilitiesFor(kind))
+          : this.capabilitiesFor(kind, request.capabilities),
+      maxRetries:
+        request.maxRetries === undefined
+          ? (existing.maxRetries ?? 0)
+          : Math.max(0, Math.min(5, request.maxRetries)),
+      ...(request.topP === undefined
+        ? existing.topP === undefined
+          ? {}
+          : { topP: existing.topP }
+        : { topP: request.topP }),
+      ...(request.maxOutputTokens === undefined
+        ? existing.maxOutputTokens === undefined
+          ? {}
+          : { maxOutputTokens: existing.maxOutputTokens }
+        : { maxOutputTokens: request.maxOutputTokens }),
       ...(request.isDefault === undefined ? {} : { isDefault: request.isDefault })
     });
     if (!updated) throw new HarnessError("not_found", "The model configuration does not exist.");
@@ -184,7 +245,8 @@ export class ModelRegistry {
     const configs = this.store.listModelConfigs();
     const record = id
       ? this.store.getModelConfig(id)
-      : (configs.find((config) => config.isDefault) ?? configs[0]);
+      : (configs.find((config) => config.isDefault && config.enabled !== false) ??
+        configs.find((config) => config.enabled !== false));
     if (!record) {
       throw new HarnessError(
         id ? "not_found" : "provider_unconfigured",
@@ -192,39 +254,30 @@ export class ModelRegistry {
       );
     }
 
+    if (record.enabled === false) {
+      throw new HarnessError("config_unavailable", `模型「${record.label}」已禁用。`);
+    }
+
     if (this.options.createProvider) {
       return { provider: this.options.createProvider(record), record };
     }
 
-    if (record.kind === "mock") {
-      return {
-        provider: new ScriptedProvider({ delayMs: this.settings.mockDelayMs }),
-        record
-      };
-    }
-
     const apiKey = (await this.keys.get(record.id)) ?? "";
     try {
-      if (record.kind === "deepseek") {
-        return {
-          provider: new DeepSeekProvider({
-            baseUrl: record.baseUrl,
-            model: record.model,
-            apiKey,
-            timeoutMs: record.timeoutMs,
-            temperature: record.temperature
-          }),
-          record
-        };
-      }
+      const provider = this.providers.create(record.kind, {
+        baseUrl: record.baseUrl,
+        model: record.model,
+        apiKey,
+        timeoutMs: record.timeoutMs,
+        temperature: record.temperature,
+        ...(record.topP === undefined ? {} : { topP: record.topP }),
+        ...(record.maxOutputTokens === undefined
+          ? {}
+          : { maxOutputTokens: record.maxOutputTokens }),
+        mockDelayMs: this.settings.mockDelayMs
+      });
       return {
-        provider: new OpenAICompatibleProvider({
-          baseUrl: record.baseUrl,
-          model: record.model,
-          apiKey,
-          timeoutMs: record.timeoutMs,
-          temperature: record.temperature
-        }),
+        provider: withRetries(provider, record.maxRetries ?? 0),
         record
       };
     } catch (error) {

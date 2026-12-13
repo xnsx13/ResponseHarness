@@ -15,11 +15,12 @@ An independently implemented AI coding harness. V0.2 是**本机可信开发**�
 
 ## 功能状态
 
-已实现并在 Windows 上验证：
+已实现（Phase 1/2/3 已在 Windows 上验证；Stage 1 的最终状态以 PR CI 与负责人验收为准）：
 
 - 桌面安装包、免安装版、首次启动、健康检查与静默卸载（GitHub Actions）
-- 多模型配置、连接测试、本机密钥存储（桌面版系统密钥链加密）
-- DeepSeek 专用适配与任意 OpenAI 兼容接口、内置 Mock
+- 统一配置中心：Prompt、Agent、Tool、Workflow、Model 可配置并校验
+- 多模型配置、Provider 注册表、连接测试、本机密钥存储（桌面版系统密钥链加密）
+- DeepSeek 为默认 Provider，保留任意 OpenAI 兼容接口与内置 Mock
 - 流式任务、事件重放、审批、变更接受/回滚、文件浏览编辑、只读 Git
 - 工作区路径约束、凭据文件屏蔽、命令审批、预算与超时
 
@@ -33,9 +34,10 @@ An independently implemented AI coding harness. V0.2 是**本机可信开发**�
 
 ## V0.2 能力
 
-- **模型**：任意 OpenAI 兼容接口（DeepSeek、OpenAI、Ollama、vLLM…）与内置 Mock；界面内可增删改多个模型配置、测试连接，密钥只存本机（桌面版用系统密钥链加密）
+- **配置中心**：「设置 → 配置中心」统一管理 Prompt（变量/版本/默认）、Agent（模型/Prompt/工具权限/能力）、Tool（启停/风险上调/参数查看）、Workflow（步骤/依赖/校验，仅定义不执行）与模型默认项
+- **模型**：默认 DeepSeek，保留任意 OpenAI 兼容接口（OpenAI、Ollama、vLLM…）与内置 Mock；界面内可增删改多个模型配置、启用/禁用、能力声明、重试与采样参数，测试连接，密钥只存本机（桌面版用系统密钥链加密）
 - **流式任务**：任务在后台异步运行，通过 SSE 推送事件（文本增量、工具状态、审批、文件变更）；断线重连按 `seq` 续传，刷新页面后从事件日志重建
-- **持久化**：会话、任务元数据、模型配置与设置写入 `data/store.json`，任务事件追加到 `data/events/<taskId>.jsonl`；进程重启后历史仍在，未完成的任务会被安全地标记为已取消
+- **持久化**：会话、任务元数据、模型配置、配置中心与设置写入 `data/store.json`，任务事件追加到 `data/events/<taskId>.jsonl`；进程重启后历史仍在，未完成的任务会被安全地标记为已取消
 - **写文件审批**：工具策略 `ask`（默认，写文件前询问）/ `allow` / `deny`；审批支持「允许一次 / 始终允许该工具 / 拒绝」，`allow_always` 按工作区记住
 - **变更审查**：每次写入记录前后内容；可「接受」（保留）或「回滚」（恢复原内容或删除新建文件）。文件在任务写入后被改过时拒绝回滚，避免覆盖你的编辑
 - **Git**：只读的 `git_status` / `git_diff` 工具，以及文件视图中的仓库状态与 Diff；钩子被禁用、忽略系统配置
@@ -50,7 +52,7 @@ An independently implemented AI coding harness. V0.2 是**本机可信开发**�
 
 1. 安装包：`Response Harness Setup 0.2.0.exe`；免安装版：`Response Harness 0.2.0.exe`。
 2. 双击安装（当前用户安装，默认 `%LOCALAPPDATA%\Programs\Response Harness`）。安装包未签名，SmartScreen 可能要求确认来源。
-3. 首次启动后，在「设置 → 模型服务」添加模型并测试连接，然后选择工作区开始任务。
+3. 首次启动后默认模型为 DeepSeek，但没有密钥；请在「设置 → 模型服务」配置密钥并测试连接，或改用 Mock/其他兼容模型，然后选择工作区开始任务。
 4. 用户数据位于 `%APPDATA%\Response Harness`；卸载默认保留该目录。
 
 获取方式、SmartScreen、静默安装/卸载与验证步骤见 [Windows 安装说明](docs/WINDOWS_INSTALL.md)。日常使用见 [用户指南](docs/USER_GUIDE.md)。
@@ -85,6 +87,14 @@ mkdir -p workspaces/demo && printf 'export const hello = () => "hello";\n' > wor
 
 也可以在界面左侧「新建工作区」。
 
+## 配置中心
+
+「设置 → 配置中心」提供 Prompt、Agent、Tool、Workflow 的统一入口；「设置 → 模型服务」管理模型与密钥。配置保存在 `data/store.json`，密钥仍在 `data/keys.json`。配置写入只接受本机回环地址。
+
+Workflow 本阶段只保存并校验步骤/依赖，不执行多 Agent 流程。Prompt 支持 `{{workspace}}`、`{{task}}`、`{{model}}`、`{{date}}` 变量。Tool 风险只能上调，不能降低，也不能绕过命令审批。
+
+详细说明：[配置中心架构](docs/phase4/CONFIG_CENTER_ARCHITECTURE.md)、[DeepSeek 配置](docs/phase4/DEEPSEEK_SETUP.md)、[Provider 适配器指南](docs/phase4/PROVIDER_ADAPTER_GUIDE.md)。
+
 ## 配置模型
 
 界面「设置 → 模型服务 → 添加模型」：
@@ -96,7 +106,7 @@ mkdir -p workspaces/demo && printf 'export const hello = () => "hello";\n' > wor
 | Ollama   | `http://127.0.0.1:11434/v1`     | `llama3.1`      |
 | 其他兼容 | 服务商文档给出的 `/v1` 兼容地址 | 服务商模型名    |
 
-DeepSeek 使用内置的专用适配：选择 DeepSeek 预设会填入官方地址与 `deepseek-chat`，Base URL 留空时保存也会使用官方地址；也可以填写兼容代理地址。`deepseek-reasoner` 不支持工具调用，不适合需要读写文件的 Agent 任务。任意 OpenAI Chat Completions 兼容服务都可以手动添加。
+新安装默认使用 DeepSeek，但不会生成假密钥；没有密钥时界面会提示，调用会失败。DeepSeek 使用内置的专用适配：选择 DeepSeek 预设会填入官方地址与 `deepseek-chat`，Base URL 留空时保存也会使用官方地址；也可以填写兼容代理地址。`deepseek-reasoner` 不支持工具调用，不适合需要读写文件的 Agent 任务。任意 OpenAI Chat Completions 兼容服务都可以手动添加。
 
 保存后可点「测试连接」。认证失败、余额不足（402）、地址错误（404）、限流、超时与网络错误会显示对应的处理建议。编辑模型时可以勾选「清除已保存的密钥」，留空则保持原密钥不变。
 
@@ -148,6 +158,18 @@ $r.Changes
 | PUT    | `/api/v1/models/:id`                    | 修改模型（`apiKey` 省略=不变，`""`=清空）               |
 | DELETE | `/api/v1/models/:id`                    | 删除模型                                                |
 | POST   | `/api/v1/models/:id/test`               | 测试连接                                                |
+| GET    | `/api/v1/config`                        | 配置中心快照（不含密钥）                                |
+| GET    | `/api/v1/config/status`                 | 配置计数、缺 Key 模型、密钥存储方式                     |
+| GET    | `/api/v1/providers`                     | Provider 描述列表                                       |
+| POST   | `/api/v1/config/validate`               | 校验配置节（只读）                                      |
+| GET/POST | `/api/v1/config/prompts`              | Prompt 列表/创建                                        |
+| PUT/DELETE | `/api/v1/config/prompts/:id`         | Prompt 更新/删除                                        |
+| GET/POST | `/api/v1/config/agents`               | Agent 列表/创建                                         |
+| PUT/DELETE | `/api/v1/config/agents/:id`          | Agent 更新/删除                                         |
+| GET      | `/api/v1/config/tools`                | 工具视图（基线风险/可用性/参数）                        |
+| PUT      | `/api/v1/config/tools/:name`          | 工具启停/风险上调/描述覆盖                              |
+| GET/POST | `/api/v1/config/workflows`            | Workflow 列表/创建（不执行）                            |
+| PUT/DELETE | `/api/v1/config/workflows/:id`       | Workflow 更新/删除                                      |
 | GET    | `/api/v1/workspaces`                    | 工作区列表                                              |
 | POST   | `/api/v1/workspaces`                    | 创建工作区 `{ "id": "demo" }`                           |
 | GET    | `/api/v1/workspaces/:id/files?path=`    | 列目录                                                  |
@@ -174,7 +196,8 @@ $r.Changes
   "workspaceId": "demo",
   "prompt": "阅读工作区并说明入口文件",
   "sessionId": "可选，缺省自动创建会话",
-  "modelId": "可选，缺省用默认模型",
+  "modelId": "可选，缺省用 Agent 或全局默认模型",
+  "agentId": "可选，缺省用默认 Agent",
   "options": { "maxSteps": 4 }
 }
 ```
@@ -196,7 +219,7 @@ SSE 事件类型：`task.queued`、`task.started`、`task.state`、`message.delt
 - 活动栏：任务 / 文件 / 变更 / 设置；会话侧边栏（工作区切换与创建、新建任务、搜索、运行预算）
 - 任务面板：流式文本、工具卡片（状态/参数/输出/耗时）、审批卡片、变更卡片（Diff + 接受/回滚）、停止按钮、智能滚动
 - 文件视图：懒加载文件树、Monaco 编辑器保存、Git 状态与 Diff
-- 设置：模型增删改与连接测试、工具策略、服务端预算、安全边界说明
+- 设置：配置中心（Prompt/Agent/Tool/Workflow）、模型增删改与连接测试、工具策略、服务端预算、安全边界说明
 - 移动端抽屉与响应式布局
 
 ## Mock provider
@@ -207,8 +230,8 @@ SSE 事件类型：`task.queued`、`task.started`、`task.state`、`message.delt
 
 | 变量                    | 默认值               | 说明                                                 |
 | ----------------------- | -------------------- | ---------------------------------------------------- |
-| `HARNESS_PROVIDER`      | `openai`             | `openai`、`deepseek` 或 `mock`（仅影响首次运行时创建的默认模型） |
-| `MODEL_BASE_URL`        | 空；DeepSeek 为官方地址 | OpenAI 兼容服务地址                               |
+| `HARNESS_PROVIDER`      | `deepseek`           | `openai`、`deepseek` 或 `mock`（仅影响首次运行时创建的默认模型） |
+| `MODEL_BASE_URL`        | 空；DeepSeek 为 `https://api.deepseek.com/v1` | OpenAI 兼容服务地址 |
 | `MODEL_API_KEY`         | 空                   | 默认模型的密钥（之后可在界面管理）                   |
 | `MODEL_NAME`            | 空；DeepSeek 为 `deepseek-chat` | 默认模型名                               |
 | `MODEL_TEMPERATURE`     | `0.2`                | 采样温度                                             |

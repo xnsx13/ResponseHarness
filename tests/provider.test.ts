@@ -379,3 +379,21 @@ describe("redactSecrets", () => {
     expect(redactSecrets("the token count is 42")).toBe("the token count is 42");
   });
 });
+
+describe("model request parameters", () => {
+  it("maps topP and maxOutputTokens to the OpenAI-compatible body", async () => {
+    const fetchImpl = vi.fn(async () =>
+      jsonResponse({ choices: [{ message: { role: "assistant", content: "ok" } }] })
+    );
+
+    await providerWith(fetchImpl as unknown as typeof fetch, {
+      topP: 0.7,
+      maxOutputTokens: 1234
+    }).complete(baseRequest);
+
+    const [, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
+    const body = JSON.parse(init.body as string) as Record<string, unknown>;
+    expect(body.top_p).toBe(0.7);
+    expect(body.max_tokens).toBe(1234);
+  });
+});

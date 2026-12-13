@@ -22,8 +22,10 @@ export function Composer({ draft, onDraftChange, running }: ComposerProps) {
     element.style.height = `${Math.min(element.scrollHeight, 160)}px`;
   }, [draft]);
 
+  const enabledModels = state.models.filter((model) => model.enabled);
+  const selectedModel = enabledModels.find((model) => model.id === state.modelId);
   const canSend =
-    draft.trim().length > 0 && state.workspaceId !== "" && state.models.length > 0 && !running;
+    draft.trim().length > 0 && state.workspaceId !== "" && enabledModels.length > 0 && !running;
 
   const submit = () => {
     if (!canSend) return;
@@ -41,11 +43,19 @@ export function Composer({ draft, onDraftChange, running }: ComposerProps) {
       {!state.workspaceId ? (
         <p className="composer-hint">请先在左侧选择或创建一个工作区。</p>
       ) : null}
-      {state.models.length === 0 ? (
+      {enabledModels.length === 0 ? (
         <p className="composer-hint">
-          尚未配置模型。
+          尚未配置可用模型。
           <button type="button" className="link-button" onClick={() => setView("settings")}>
             前往设置
+          </button>
+        </p>
+      ) : null}
+      {selectedModel && selectedModel.kind !== "mock" && !selectedModel.hasKey ? (
+        <p className="composer-hint">
+          「{selectedModel.label}」还没有保存 API Key。
+          <button type="button" className="link-button" onClick={() => setView("settings")}>
+            配置密钥
           </button>
         </p>
       ) : null}
@@ -70,12 +80,12 @@ export function Composer({ draft, onDraftChange, running }: ComposerProps) {
             <select
               value={state.modelId}
               onChange={(event) => setModel(event.target.value)}
-              disabled={state.models.length === 0}
+              disabled={enabledModels.length === 0}
             >
-              {state.models.length === 0 ? (
+              {enabledModels.length === 0 ? (
                 <option value="">未配置</option>
               ) : (
-                state.models.map((model) => (
+                enabledModels.map((model) => (
                   <option key={model.id} value={model.id}>
                     {model.label}
                     {model.kind === "mock" ? "（Mock）" : ""}

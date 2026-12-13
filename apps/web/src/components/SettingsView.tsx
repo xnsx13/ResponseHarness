@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { ModelConfigInfo, ToolPolicy, UpsertModelRequest } from "@response-harness/core";
 import { formatBytes, formatDuration } from "../lib/format";
 import { useHarness } from "../state/store";
+import { ConfigurationCenter } from "./ConfigurationCenter";
 import { Icon } from "./Icons";
 
 interface ModelForm {
@@ -13,18 +14,28 @@ interface ModelForm {
   clearKey: boolean;
   temperature: string;
   timeoutMs: string;
+  enabled: boolean;
+  capabilities: string;
+  maxRetries: string;
+  topP: string;
+  maxOutputTokens: string;
   isDefault: boolean;
 }
 
 const EMPTY_FORM: ModelForm = {
   label: "",
-  kind: "openai-compatible",
-  baseUrl: "",
-  model: "",
+  kind: "deepseek",
+  baseUrl: "https://api.deepseek.com/v1",
+  model: "deepseek-chat",
   apiKey: "",
   clearKey: false,
   temperature: "0.2",
   timeoutMs: "60000",
+  enabled: true,
+  capabilities: "chat, tools, streaming",
+  maxRetries: "1",
+  topP: "",
+  maxOutputTokens: "",
   isDefault: false
 };
 
@@ -70,6 +81,11 @@ function toForm(model: ModelConfigInfo): ModelForm {
     clearKey: false,
     temperature: String(model.temperature),
     timeoutMs: String(model.timeoutMs),
+    enabled: model.enabled,
+    capabilities: model.capabilities.join(", "),
+    maxRetries: String(model.maxRetries),
+    topP: model.topP === undefined ? "" : String(model.topP),
+    maxOutputTokens: model.maxOutputTokens === undefined ? "" : String(model.maxOutputTokens),
     isDefault: model.isDefault
   };
 }
@@ -77,6 +93,9 @@ function toForm(model: ModelConfigInfo): ModelForm {
 function toRequest(form: ModelForm): UpsertModelRequest {
   const temperature = Number(form.temperature);
   const timeoutMs = Number(form.timeoutMs);
+  const topP = form.topP.trim() === "" ? undefined : Number(form.topP);
+  const maxOutputTokens =
+    form.maxOutputTokens.trim() === "" ? undefined : Number(form.maxOutputTokens);
   return {
     label: form.label.trim(),
     kind: form.kind,
@@ -91,6 +110,16 @@ function toRequest(form: ModelForm): UpsertModelRequest {
           : { apiKey: form.apiKey.trim() }),
     ...(Number.isFinite(temperature) ? { temperature } : {}),
     ...(Number.isFinite(timeoutMs) ? { timeoutMs } : {}),
+    enabled: form.enabled,
+    capabilities: form.capabilities
+      .split(",")
+      .map((value) => value.trim())
+      .filter((value) => value.length > 0),
+    maxRetries: Number(form.maxRetries) || 0,
+    ...(topP === undefined || !Number.isFinite(topP) ? {} : { topP }),
+    ...(maxOutputTokens === undefined || !Number.isFinite(maxOutputTokens)
+      ? {}
+      : { maxOutputTokens }),
     isDefault: form.isDefault
   };
 }
@@ -147,6 +176,25 @@ export function SettingsView() {
       setFormError("超时必须是 1000 到 600000 之间的整数（毫秒）。");
       return;
     }
+    const maxRetries = Number(form.maxRetries);
+    if (!Number.isInteger(maxRetries) || maxRetries < 0 || maxRetries > 5) {
+      setFormError("重试次数必须是 0 到 5 之间的整数。");
+      return;
+    }
+    if (form.topP.trim() !== "") {
+      const topP = Number(form.topP);
+      if (!Number.isFinite(topP) || topP < 0 || topP > 1) {
+        setFormError("topP 必须是 0 到 1 之间的数字。");
+        return;
+      }
+    }
+    if (form.maxOutputTokens.trim() !== "") {
+      const maxOutputTokens = Number(form.maxOutputTokens);
+      if (!Number.isInteger(maxOutputTokens) || maxOutputTokens < 1) {
+        setFormError("最大输出 Token 必须是正整数。");
+        return;
+      }
+    }
     if (form.kind === "openai-compatible" && !form.baseUrl.trim()) {
       setFormError("OpenAI 兼容接口需要填写 Base URL。");
       return;
@@ -197,6 +245,25 @@ export function SettingsView() {
           </div>
         ) : null}
 
+        {(() => {
+          const defaultModel = state.models.find((model) => model.isDefault) ?? state.models[0];
+          if (!defaultModel || defaultModel.kind === "mock" || defaultModel.hasKey) {
+            return null;
+          }
+          return (
+            <div className="banner banner-error" role="alert">
+              <Icon name="alert" />
+              <span>
+                默认模型「{defaultModel.label}」尚未保存 API Key。调用前请配置密钥；
+                本程序不会使用假密钥或伪造调用成功。
+              </span>
+              <button type="button" className="button" onClick={() => startEdit(defaultModel)}>
+                配置密钥
+              </button>
+            </div>
+          );
+        })()}
+
         {state.models.length === 0 ? (
           <section className="settings-card onboarding">
             <h2>首次使用：连接一个模型</h2>
@@ -236,6 +303,7 @@ export function SettingsView() {
                   {model.isDefault ? <span className="chip">默认</span> : null}
                   {model.kind === "mock" ? <span className="chip">Mock</span> : null}
                   {model.kind === "deepseek" ? <span className="chip">DeepSeek</span> : null}
+                  {!model.enabled ? <span className="chip">已禁用</span> : null}
                   {model.hasKey ? <span className="chip">已存密钥</span> : null}
                 </div>
                 <div className="model-meta">
@@ -416,6 +484,50 @@ export function SettingsView() {
                 </label>
               </div>
 
+              <div className="field-row">
+                <label className="field">
+                  <span>最大重试次数（0-5）</span>
+                  <input
+                    value={form.maxRetries}
+                    onChange={(event) => setForm({ ...form, maxRetries: event.target.value })}
+                  />
+                </label>
+                <label className="field">
+                  <span>topP（可选，0-1）</span>
+                  <input
+                    value={form.topP}
+                    onChange={(event) => setForm({ ...form, topP: event.target.value })}
+                    placeholder="留空不发送"
+                  />
+                </label>
+                <label className="field">
+                  <span>最大输出 Token（可选）</span>
+                  <input
+                    value={form.maxOutputTokens}
+                    onChange={(event) => setForm({ ...form, maxOutputTokens: event.target.value })}
+                    placeholder="留空不发送"
+                  />
+                </label>
+              </div>
+
+              <label className="field">
+                <span>能力声明（逗号分隔）</span>
+                <input
+                  value={form.capabilities}
+                  onChange={(event) => setForm({ ...form, capabilities: event.target.value })}
+                  placeholder="chat, tools, streaming"
+                />
+              </label>
+
+              <label className="checkbox">
+                <input
+                  type="checkbox"
+                  checked={form.enabled}
+                  onChange={(event) => setForm({ ...form, enabled: event.target.checked })}
+                />
+                <span>启用该模型</span>
+              </label>
+
               <label className="checkbox">
                 <input
                   type="checkbox"
@@ -443,6 +555,8 @@ export function SettingsView() {
             。密钥只保存在本机，不会返回给界面，也不会进入模型上下文。
           </p>
         </section>
+
+        <ConfigurationCenter />
 
         <section className="settings-card">
           <h2>工具策略</h2>
