@@ -8,6 +8,7 @@
 - PR：[#1](https://github.com/xnsx13/ResponseHarness/pull/1)
 - CI：[run 49097046889](https://github.com/xnsx13/ResponseHarness/actions/runs/49097046889)（success，215/215）
 - 日期：2026-12-13
+- 路线：**路线 B（已决，ADR-0001）**：独立运行时 + DSH 基础兼容，不承诺 L2/L3；本报告不把基础兼容写成完整 DSH 兼容
 - 状态：六项 P0 加固完成；本地与 GitHub CI 回归、Windows 验收通过；未合并 main，未创建 RC Tag 或 Release
 
 ## 1. 执行摘要
@@ -187,7 +188,7 @@ CI 首轮 `49095170641` 失败：最小环境缺少 `PSModulePath` 时，Windows
 - 未引入外部 Harness 实现，Agent Loop、Tool Registry、预算、审批与事件仍由本项目维护。
 - 安全加固不改变事件审计与恢复模型。
 - 命令执行仍明确为非沙箱；隔离执行属于 V0.3，不在本阶段伪装完成。
-- 多租户、MCP、插件市场、Skills、Memory 与多 Agent 仍属于后续版本；本轮没有用硬编码方案堵死扩展点。
+- 多租户、MCP、插件市场、Skills、Memory 与多 Agent 仍属于后续版本；本轮没有用硬编码方案堵死扩展点。路线 B 下 DSH 仅做 Skills 内容/受控声明式扩展，不承诺 L2/L3。
 - Prompt、模型配置、工具策略与预算仍由现有配置入口控制；安全允许列表属于安全不变量，不作为可随意关闭的用户功能。
 
 ## 10. Git 与验收状态

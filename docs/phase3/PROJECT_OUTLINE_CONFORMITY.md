@@ -4,6 +4,7 @@
 - 大纲来源：`spec/PRODUCT_SPEC.md`、`spec/ROADMAP.md`
 - 分支：`phase3/security-hardening`
 - 代码提交：`ebec1cc5b163452aa165fa25cfc8b985b6b46388`、`c7131207c58db49a35bbbed829637a213311326f`
+- 路线：**路线 B（已决，ADR-0001）**：独立运行时 + DSH Skills 内容/受控声明式扩展；不引入 Cordis，不承诺 L2/L3。
 - 结论：本轮变更与大纲的产品原则一致；没有删除核心能力，没有锁死 Provider，没有用硬编码方案替代可扩展架构。大纲中尚未实现的版本项保持待办，未被本轮伪装为完成。
 
 ## 1. 产品原则符合度
