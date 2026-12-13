@@ -4,10 +4,9 @@
 - 分支：`phase3/security-hardening`
 - 基线：`main@f2ba08b9b6d70b076812b063fc4e3bbf2c708878`
 - 代码提交：`ebec1cc5b163452aa165fa25cfc8b985b6b46388`（加固主体）、`c7131207c58db49a35bbbed829637a213311326f`（PowerShell 环境修复）
-- 报告/文档提交：`0910eeff51adcac1168a73de402a62b80104f138`、`4cfde4ef8942d5fff8b59c5875f267e5f45d8119`、`7db5274`（路线 B ADR 与文档对齐）、`ddddd78`（CI 证据）
+- 报告/文档提交：以 `phase3/security-hardening` 分支历史为准（P0 报告 `0910eef`、CI 证据 `4cfde4e`、路线 B 对齐 `7db5274`、`ddddd78`、`4694cc9` 及其后续文档提交）
 - PR：[#1](https://github.com/xnsx13/ResponseHarness/pull/1)
-- 最终代码 CI：[run 49097552566](https://github.com/xnsx13/ResponseHarness/actions/runs/49097552566)（success，215/215）
-- 文档对齐提交 CI：[run 49106867141](https://github.com/xnsx13/ResponseHarness/actions/runs/49106867141)（success，215/215；含 Windows 安装/启动/健康/卸载）
+- 统一 CI 证据：见第 2.2 节；最终 PR Head 以 PR checks 为准
 - 日期：2026-12-13
 - 状态：**Phase 3 P0 完成，等待负责人验收；未合并 main，未创建 Tag/Release**
 
@@ -33,8 +32,17 @@ Phase 3 P0 的六项安全加固已全部完成，并通过本地与 GitHub Acti
 ### 2.2 测试与验收
 
 - 新增 `tests/git-tools.test.ts`、`tests/redact.test.ts`，扩展 `agent/api/command/workspace` 测试。
-- 本地与 CI：12 个测试文件，**215/215**（214 通过 + 1 条件跳过）。
-- `pnpm typecheck`、`pnpm format:check`、`pnpm build` 通过。
+- 本地：12 个测试文件，**214 passed / 1 skipped（215）**；`pnpm typecheck`、`pnpm format:check`、`pnpm build` 通过。
+
+**统一 CI 证据**
+
+| 运行 | 提交 | 结果 |
+| --- | --- | --- |
+| 首轮失败（已修复，仅作历史） | `ebec1cc` | [run 49095170641](https://github.com/xnsx13/ResponseHarness/actions/runs/49095170641)：failure；`PSModulePath` 缺失导致 3 个命令测试超时 |
+| P0 代码 + 报告稳定运行 | `4cfde4e` | [run 49097552566](https://github.com/xnsx13/ResponseHarness/actions/runs/49097552566)：success，215/215；Windows 安装/启动/健康/卸载通过 |
+| 路线 B 文档对齐 | `7db5274` | [run 49106867141](https://github.com/xnsx13/ResponseHarness/actions/runs/49106867141)：success，215/215；Windows 安装/启动/健康/卸载通过 |
+| 最终 PR Head | 分支最新提交 | 以 [PR #1 checks](https://github.com/xnsx13/ResponseHarness/actions?query=branch%3Aphase3%2Fsecurity-hardening) 为准；验收时复核最新 Windows build success |
+
 - Windows NSIS/便携版构建、静默安装、启动、`/health`、卸载通过。
 
 ### 2.3 文档与治理
@@ -79,7 +87,7 @@ Phase 3 P0 的六项安全加固已全部完成，并通过本地与 GitHub Acti
 ## 6. 验收清单（请负责人确认）
 
 - [ ] 审阅 PR #1 的 P0 代码、测试与文档。
-- [ ] 确认 CI run `49097552566` 与本报告一致。
+- [ ] 确认第 2.2 节统一 CI 证据与 PR #1 checks 一致。
 - [ ] 确认路线 B 边界（ADR-0001）可作为后续验收基线。
 - [ ] 确认本阶段无功能删除、审批放宽或安全测试绕过。
 - [ ] 决定是否合并 PR #1；合并后 Stage 1 才可启动。

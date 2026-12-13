@@ -6,7 +6,7 @@
 - 代码提交：`ebec1cc5b163452aa165fa25cfc8b985b6b46388`（加固主体）、`c7131207c58db49a35bbbed829637a213311326f`（PowerShell 环境修复）
 - 报告提交：`0910eeff51adcac1168a73de402a62b80104f138`（其 CI 已通过；其后仅报告措辞修订，不涉及代码）
 - PR：[#1](https://github.com/xnsx13/ResponseHarness/pull/1)
-- CI：[run 49097046889](https://github.com/xnsx13/ResponseHarness/actions/runs/49097046889)（success，215/215）
+- CI：[run 49097552566](https://github.com/xnsx13/ResponseHarness/actions/runs/49097552566)（success，215/215）
 - 日期：2026-12-13
 - 路线：**路线 B（已决，ADR-0001）**：独立运行时 + DSH 基础兼容，不承诺 L2/L3；本报告不把基础兼容写成完整 DSH 兼容
 - 状态：六项 P0 加固完成；本地与 GitHub CI 回归、Windows 验收通过；未合并 main，未创建 RC Tag 或 Release
@@ -132,7 +132,7 @@ tests/workspace-tools.test.ts
 | `pnpm build` | 通过（Vite 约 27 秒） |
 | 原有测试 | 全部保留；原 196 项覆盖能力未被删除或绕过 |
 | 条件跳过 | Windows 无普通文件符号链接权限时的既有跳过项，不属于失败 |
-| GitHub Actions | 最终 HEAD [run 49097046889](https://github.com/xnsx13/ResponseHarness/actions/runs/49097046889)：success，215/215 测试，约 4m20s；代码提交 `c713120` 的运行 `49095673352` 同样通过 |
+| GitHub Actions | 最终代码 CI [run 49097552566](https://github.com/xnsx13/ResponseHarness/actions/runs/49097552566)：success，215/215，约 4m43s；报告提交时的 [run 49097046889](https://github.com/xnsx13/ResponseHarness/actions/runs/49097046889) 与修复提交 `c713120` 的 `49095673352` 同样通过 |
 
 本地测试总数由 196 增至 215；新增用例覆盖本轮六项加固。
 
@@ -197,7 +197,7 @@ CI 首轮 `49095170641` 失败：最小环境缺少 `PSModulePath` 时，Windows
 - 代码提交：`ebec1cc5b163452aa165fa25cfc8b985b6b46388`、`c7131207c58db49a35bbbed829637a213311326f`
 - 报告提交：`0910eeff51adcac1168a73de402a62b80104f138`
 - PR：[#1](https://github.com/xnsx13/ResponseHarness/pull/1)
-- CI：[run 49097046889](https://github.com/xnsx13/ResponseHarness/actions/runs/49097046889)（success）
+- CI：[run 49097552566](https://github.com/xnsx13/ResponseHarness/actions/runs/49097552566)（success，215/215）
 - 未合并 `main`，未 force push，未 rebase，未修改历史。
 - 未创建 RC Tag，未创建 GitHub Release。
 - 等待人工验收后再进入 P1 / 后续阶段。
