@@ -107,7 +107,7 @@ jobs:
             $entries = @(foreach ($root in $uninstallRoots) {
               Get-ChildItem -LiteralPath $root -ErrorAction SilentlyContinue |
                 ForEach-Object { Get-ItemProperty -LiteralPath $_.PSPath } |
-                Where-Object { $_.DisplayName -eq 'Response Harness' }
+                Where-Object { $_.DisplayName -like 'Response Harness*' }
             })
             $entry = $entries | Select-Object -First 1
             if ($null -eq $entry) { Start-Sleep -Seconds 3 }
