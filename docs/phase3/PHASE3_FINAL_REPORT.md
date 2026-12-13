@@ -7,6 +7,7 @@
 - 报告/文档提交：`0910eeff51adcac1168a73de402a62b80104f138`、`4cfde4ef8942d5fff8b59c5875f267e5f45d8119`，以及本轮路线对齐文档提交
 - PR：[#1](https://github.com/xnsx13/ResponseHarness/pull/1)
 - 最终代码 CI：[run 49097552566](https://github.com/xnsx13/ResponseHarness/actions/runs/49097552566)（success，215/215）
+- 文档对齐提交 CI：[run 49106867141](https://github.com/xnsx13/ResponseHarness/actions/runs/49106867141)（success，215/215；含 Windows 安装/启动/健康/卸载）
 - 日期：2026-12-13
 - 状态：**Phase 3 P0 完成，等待负责人验收；未合并 main，未创建 Tag/Release**
 
