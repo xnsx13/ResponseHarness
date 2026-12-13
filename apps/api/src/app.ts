@@ -216,7 +216,9 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   // from non-loopback clients instead of pretending there is real auth.
   app.addHook("preHandler", async (request) => {
     if (!["POST", "PUT", "PATCH", "DELETE"].includes(request.method)) return;
-    const pathname = (request.url.split("?")[0] ?? "").replace(/\/$/, "");
+    // Use the matched route pattern, not the raw URL: percent-encoded paths can
+    // reach the same handler while evading a raw-string check.
+    const pathname = (request.routeOptions.url ?? "").replace(/\/$/, "");
     if (!/^\/api\/v1\/(settings|models|config)(\/|$)/.test(pathname)) return;
     if (pathname === "/api/v1/config/validate") return;
     if (!isLoopbackAddress(request.ip)) {

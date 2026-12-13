@@ -5,7 +5,7 @@ V0.2 仍然是本机、单用户、可信开发用途。
 ## Implemented controls
 
 - API 默认只监听 `127.0.0.1`；桌面版绑定随机本地端口。绝不要把进程暴露到公网。
-- 配置中心写操作（`/api/v1/settings`、`/api/v1/models`、`/api/v1/config*`）只接受本机回环 socket 地址，非回环请求返回 `config_forbidden`；缺失或无法识别的地址按不可信处理（fail-closed）。Fastify 显式设置 `trustProxy: false`，不信任可伪造的 `X-Forwarded-For` / `X-Real-IP`。`/api/v1/config/validate` 是只读校验。这是本机单用户边界，不是认证，不能替代未来公网部署所需的认证、授权、租户隔离与限流。
+- 配置中心写操作（`/api/v1/settings`、`/api/v1/models`、`/api/v1/config*`）只接受本机回环 socket 地址，非回环请求返回 `config_forbidden`；缺失或无法识别的地址按不可信处理（fail-closed）。Fastify 显式设置 `trustProxy: false`，不信任可伪造的 `X-Forwarded-For` / `X-Real-IP`；使用已匹配的路由模板而非原始 URL 判断配置写接口，避免编码路径绕过。`/api/v1/config/validate` 是只读校验。这是本机单用户边界，不是认证，不能替代未来公网部署所需的认证、授权、租户隔离与限流。
 - 配置中心不会降低工具风险或绕过审批：工具风险只能等于或高于内置基线，Agent 允许列表只能收窄，命令工具仍逐次审批。
 - 模型密钥只保存在本机：
   - 普通运行时写入 `data/keys.json`（文件模式 0600，未加密）；

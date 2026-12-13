@@ -472,6 +472,15 @@ describe("configuration center", () => {
     expect(spoofedRemote.statusCode).toBe(403);
     expect(spoofedRemote.json().error.code).toBe("config_forbidden");
 
+    const encodedRemote = await app.inject({
+      method: "POST",
+      url: "/api/v1/%63onfig/prompts",
+      remoteAddress: "10.0.0.9",
+      payload: { name: "Encoded", template: "Encoded {{task}}" }
+    });
+    expect(encodedRemote.statusCode).toBe(403);
+    expect(encodedRemote.json().error.code).toBe("config_forbidden");
+
     const spoofedLocal = await app.inject({
       method: "POST",
       url: "/api/v1/config/prompts",

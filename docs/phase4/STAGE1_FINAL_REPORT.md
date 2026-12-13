@@ -160,7 +160,7 @@
 - Agent allowlist 只能收窄全局启用工具；
 - 模型密钥不进入配置快照、事件、日志、错误详情或模型上下文；
 - 配置写操作只接受回环 socket 地址，非回环返回 `config_forbidden`；
-- 缺失、空值或无法识别的客户端地址按不可信处理（fail-closed）；显式设置 Fastify `trustProxy: false`，不信任可伪造的 `X-Forwarded-For` / `X-Real-IP`；
+- 缺失、空值或无法识别的客户端地址按不可信处理（fail-closed）；显式设置 Fastify `trustProxy: false`，不信任可伪造的 `X-Forwarded-For` / `X-Real-IP`；使用已匹配路由模板而非原始 URL 判断配置写接口，避免编码路径绕过；
 - 回环判断接受 `127.0.0.0/8`、`::1` 与 IPv4-mapped `::ffff:127.x.x.x`；回环限制不是认证，不能替代公网部署所需的认证、授权、租户隔离与限流；
 - Prompt/Agent/Workflow 引用、类型、长度、枚举与 DAG 都经 Schema 与业务校验；
 - Provider Base URL 必须为 http/https；DeepSeek 地址归一化；
