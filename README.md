@@ -1,0 +1,244 @@
+# Response Harness
+
+An independently implemented AI coding harness. V0.2 是**本机可信开发**版的完整工作台：模型无关的 Agent 循环、受工作区约束的文件工具、写文件审批与变更回滚、Git 状态/Diff、可持久化的任务事件流，以及 Electron 桌面应用。
+
+> 本项目不是公共服务：没有认证、租户隔离与沙箱。不要把它暴露到公网。
+
+## V0.2 能力
+
+- **模型**：任意 OpenAI 兼容接口（DeepSeek、OpenAI、Ollama、vLLM…）与内置 Mock；界面内可增删改多个模型配置、测试连接，密钥只存本机（桌面版用系统密钥链加密）
+- **流式任务**：任务在后台异步运行，通过 SSE 推送事件（文本增量、工具状态、审批、文件变更）；断线重连按 `seq` 续传，刷新页面后从事件日志重建
+- **持久化**：会话、任务元数据、模型配置与设置写入 `data/store.json`，任务事件追加到 `data/events/<taskId>.jsonl`；进程重启后历史仍在，未完成的任务会被安全地标记为已取消
+- **写文件审批**：工具策略 `ask`（默认，写文件前询问）/ `allow` / `deny`；审批支持「允许一次 / 始终允许该工具 / 拒绝」，`allow_always` 按工作区记住
+- **变更审查**：每次写入记录前后内容；可「接受」（保留）或「回滚」（恢复原内容或删除新建文件）。文件在任务写入后被改过时拒绝回滚，避免覆盖你的编辑
+- **Git**：只读的 `git_status` / `git_diff` 工具，以及文件视图中的仓库状态与 Diff；钩子被禁用、忽略系统配置
+- **命令执行**：`run_command` 工具（Windows 用 PowerShell，其它平台用 `sh`），可在工作区内跑构建与测试；参数受长度限制、默认 20 秒超时、输出截断、环境变量中的 Harness/模型密钥被清除；`ask` 策略下逐条审批
+- **文件浏览与编辑**：工作区文件树、Monaco 编辑器保存；仍受路径约束与凭据文件屏蔽
+- **桌面应用**：Electron 主进程内嵌 API 与前端，密钥使用系统级加密，菜单可切换工作区根目录
+- **PowerShell 接入**：附带 `tools/powershell` 模块，外部 Agent 与脚本可创建任务、轮询进度、审批、回滚变更（桌面版自动发现端口）
+
+## 环境要求
+
+- Node.js 22+（开发）
+- pnpm 10+
+- 一个 OpenAI 兼容模型接口与密钥 —— 或内置 Mock（离线开发）
+
+## 快速开始
+
+```bash
+corepack enable
+pnpm install
+cp .env.example .env        # 填 MODEL_*，或保持 HARNESS_PROVIDER=mock
+pnpm dev                    # API http://127.0.0.1:3210 + 前端 http://127.0.0.1:5173
+```
+
+单端口模式（API 同源托管构建后的前端）：
+
+```bash
+pnpm build                  # 构建 apps/web/dist
+pnpm start                  # http://127.0.0.1:3210
+```
+
+在工作区里放一个项目：
+
+```bash
+mkdir -p workspaces/demo && printf 'export const hello = () => "hello";\n' > workspaces/demo/hello.ts
+```
+
+也可以在界面左侧「新建工作区」。
+
+## 配置模型
+
+界面「设置 → 模型服务 → 添加模型」：
+
+| 服务     | Base URL                        | 模型名示例      |
+| -------- | ------------------------------- | --------------- |
+| DeepSeek | `https://api.deepseek.com/v1`   | `deepseek-chat` |
+| OpenAI   | `https://api.openai.com/v1`     | `gpt-4o-mini`   |
+| Ollama   | `http://127.0.0.1:11434/v1`     | `llama3.1`      |
+| 其他兼容 | 服务商文档给出的 `/v1` 兼容地址 | 服务商模型名    |
+
+密钥只保存在本机：普通运行时存于 `data/keys.json`（仅当前用户可读，未加密）；桌面应用使用 macOS/Windows 的系统密钥加密。接口永远不会返回密钥，密钥也不会进入模型上下文。
+
+## 桌面应用
+
+```bash
+pnpm desktop:portable   # 构建前端 + 免安装版（apps/desktop/release-portable/，含 zip）
+pnpm desktop:dist       # 构建前端 + 安装包（NSIS，需要 PATH 中有 npm）
+pnpm desktop:start      # 开发模式直接启动 Electron（需先 pnpm build）
+```
+
+- 免安装版：`apps/desktop/release-portable/win-unpacked/Response Harness.exe`；压缩包同名目录下的 `ResponseHarness-0.2.0-portable-win32-x64.zip`
+- 安装包：`apps/desktop/release*/` 下的 `Response Harness Setup 0.2.0.exe`
+- 主进程内嵌 API，只监听 `127.0.0.1` 的随机端口；数据目录为系统用户目录（`%APPDATA%\Response Harness`）
+- 「文件 → 选择工作区根目录…」可把工作区切换到任意本机文件夹
+- 密钥存储使用 Electron `safeStorage`（系统密钥链）
+
+## PowerShell 接入
+
+`tools/powershell` 提供零依赖的 PowerShell 模块，让外部 Agent（脚本、CI、其他 CLI）驱动 Harness：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\powershell\Install-Harness.ps1
+Import-Module Harness
+
+$r = Invoke-HarnessTask -Workspace demo -Prompt "运行测试并修复失败用例" -AutoApprove allow_always
+$r.Answer
+$r.Changes
+```
+
+- 服务器地址自动发现：桌面版写入的 `%APPDATA%\Response Harness\server.json` → `HARNESS_URL` → `http://127.0.0.1:3210`
+- 默认不自动审批：任务停在 `waiting_approval`，由调用方决定 `allow` / `allow_always` / `deny`
+- `Invoke-HarnessTask -AsJson` 输出 JSON，便于被其他程序解析
+- 完整函数表与审批、回滚示例见 [`tools/powershell/README.md`](tools/powershell/README.md)
+
+## HTTP API（摘要）
+
+| Method | Path                                    | 说明                                                    |
+| ------ | --------------------------------------- | ------------------------------------------------------- |
+| GET    | `/health`                               | 健康检查、默认模型、预算与运行时设置                    |
+| GET    | `/api/v1/settings`                      | 工具策略、数据目录、Git/命令可用性、密钥存储方式        |
+| PUT    | `/api/v1/settings`                      | 更新工具策略 `{ "toolPolicy": "ask" }`                  |
+| GET    | `/api/v1/models`                        | 模型配置列表（不含密钥）                                |
+| POST   | `/api/v1/models`                        | 添加模型                                                |
+| PUT    | `/api/v1/models/:id`                    | 修改模型（`apiKey` 省略=不变，`""`=清空）               |
+| DELETE | `/api/v1/models/:id`                    | 删除模型                                                |
+| POST   | `/api/v1/models/:id/test`               | 测试连接                                                |
+| GET    | `/api/v1/workspaces`                    | 工作区列表                                              |
+| POST   | `/api/v1/workspaces`                    | 创建工作区 `{ "id": "demo" }`                           |
+| GET    | `/api/v1/workspaces/:id/files?path=`    | 列目录                                                  |
+| GET    | `/api/v1/workspaces/:id/file?path=`     | 读文件                                                  |
+| PUT    | `/api/v1/workspaces/:id/file`           | 保存文件 `{ "path", "content" }`                        |
+| GET    | `/api/v1/workspaces/:id/git/status`     | Git 状态                                                |
+| GET    | `/api/v1/workspaces/:id/git/diff?path=` | Git Diff                                                |
+| GET    | `/api/v1/sessions`                      | 会话列表                                                |
+| POST   | `/api/v1/sessions`                      | 创建会话                                                |
+| GET    | `/api/v1/sessions/:id`                  | 会话详情（含任务视图）                                  |
+| DELETE | `/api/v1/sessions/:id`                  | 删除会话与其事件                                        |
+| POST   | `/api/v1/tasks`                         | 创建任务（异步，立即返回 `TaskInfo`）                   |
+| GET    | `/api/v1/tasks/:id`                     | 任务详情（由事件折叠出的视图）                          |
+| GET    | `/api/v1/tasks/:id/log`                 | 原始事件日志                                            |
+| GET    | `/api/v1/tasks/:id/events?after_seq=`   | SSE 事件流（支持 `Last-Event-ID`）                      |
+| POST   | `/api/v1/tasks/:id/cancel`              | 取消任务                                                |
+| POST   | `/api/v1/tasks/:id/approvals`           | 审批 `{ "approvalId", "value" }`                        |
+| POST   | `/api/v1/tasks/:id/changes`             | 变更操作 `{ "changeId", "action": "accept"\|"reject" }` |
+
+创建任务：
+
+```json
+{
+  "workspaceId": "demo",
+  "prompt": "阅读工作区并说明入口文件",
+  "sessionId": "可选，缺省自动创建会话",
+  "modelId": "可选，缺省用默认模型",
+  "options": { "maxSteps": 4 }
+}
+```
+
+`options` 会被服务端预算上限截断。任务状态：`queued → running ↔ waiting_approval → completed | cancelled | timed_out | max_* | failed`。
+
+错误统一返回：
+
+```json
+{ "error": { "code": "invalid_request", "message": "…", "requestId": "…" } }
+```
+
+SSE 事件类型：`task.queued`、`task.started`、`task.state`、`message.delta`、`message.completed`、`tool.created`、`tool.updated`、`approval.requested`、`approval.resolved`、`file.changed`、`change.updated`、`task.finished`。每个事件带单调递增的 `seq`，事件日志是任务状态的唯一事实来源。
+
+## 工作台
+
+`apps/web`（React 19 + TypeScript + Vite，Monaco 本地打包，不依赖 CDN）：
+
+- 活动栏：任务 / 文件 / 变更 / 设置；会话侧边栏（工作区切换与创建、新建任务、搜索、运行预算）
+- 任务面板：流式文本、工具卡片（状态/参数/输出/耗时）、审批卡片、变更卡片（Diff + 接受/回滚）、停止按钮、智能滚动
+- 文件视图：懒加载文件树、Monaco 编辑器保存、Git 状态与 Diff
+- 设置：模型增删改与连接测试、工具策略、服务端预算、安全边界说明
+- 移动端抽屉与响应式布局
+
+## Mock provider
+
+`HARNESS_PROVIDER=mock` 启用离线开发用 Provider：回放固定脚本（`list_files` → `read_file` → `write_file` → 答复），**不调用任何模型**。它会尝试写入 `harness-notes.md`，因此可以验证审批与回滚流程。`HARNESS_MOCK_DELAY_MS` 可给每次响应的文本流加延迟。
+
+## 环境变量
+
+| 变量                    | 默认值               | 说明                                                 |
+| ----------------------- | -------------------- | ---------------------------------------------------- |
+| `HARNESS_PROVIDER`      | `openai`             | `openai` 或 `mock`（仅影响首次运行时创建的默认模型） |
+| `MODEL_BASE_URL`        | 空                   | OpenAI 兼容服务地址                                  |
+| `MODEL_API_KEY`         | 空                   | 默认模型的密钥（之后可在界面管理）                   |
+| `MODEL_NAME`            | 空                   | 默认模型名                                           |
+| `MODEL_TEMPERATURE`     | `0.2`                | 采样温度                                             |
+| `REQUEST_TIMEOUT_MS`    | `60000`              | 单次模型请求超时                                     |
+| `HOST` / `PORT`         | `127.0.0.1` / `3210` | API 监听地址                                         |
+| `WORKSPACE_ROOT`        | `./workspaces`       | 工作区根目录                                         |
+| `HARNESS_DATA_DIR`      | `./data`             | 会话/任务/事件/密钥/设置的数据目录                   |
+| `WEB_DIST`              | 空                   | 构建后的前端目录（存在时由 API 同源托管）            |
+| `HARNESS_TOOL_POLICY`   | `ask`                | 首次运行的默认工具策略：`ask` / `allow` / `deny`     |
+| `HARNESS_ALLOW_COMMANDS` | `true`              | 是否注册 `run_command` 命令执行工具                  |
+| `HARNESS_GIT_PATH`      | `git`                | Git 可执行文件路径                                   |
+| `MAX_AGENT_STEPS`       | `8`                  | 最大 Agent 步数                                      |
+| `MAX_TOOL_CALLS`        | `20`                 | 最大工具调用数                                       |
+| `MAX_MODEL_REQUESTS`    | `12`                 | 最大模型请求数                                       |
+| `MAX_TOTAL_TOKENS`      | `0`                  | 最大 Token 数，`0` 表示不限                          |
+| `MAX_WALL_CLOCK_MS`     | `240000`             | 单任务最长运行时间                                   |
+| `MAX_TOOL_TIMEOUT_MS`   | `30000`              | 单工具超时                                           |
+| `MAX_TOOL_OUTPUT_BYTES` | `12000`              | 单次工具输出上限                                     |
+| `MAX_CHANGED_FILES`     | `8`                  | 单任务最多修改的文件数                               |
+| `MAX_ANSWER_CHARS`      | `12000`              | 最终答复字符上限                                     |
+| `MAX_FILE_BYTES`        | `262144`             | 读写单文件大小上限                                   |
+| `MAX_LIST_ENTRIES`      | `200`                | 列目录最多返回的条目数                               |
+| `MAX_SEARCH_RESULTS`    | `30`                 | `search_files` 默认结果上限                          |
+| `MAX_SEARCH_FILES`      | `5000`               | 单次搜索最多打开的文件数                             |
+| `MAX_SEARCH_DEPTH`      | `12`                 | 搜索最大目录深度                                     |
+| `MAX_DIFF_BYTES`        | `32768`              | 变更记录与 Diff 内容上限                             |
+| `HARNESS_MOCK_DELAY_MS` | `0`                  | Mock Provider 每次响应的延迟                         |
+
+## 项目结构
+
+```text
+apps/api/                 Fastify API（路由、任务运行器、持久化、SSE、静态托管）
+apps/web/                 React + TypeScript + Monaco 前端
+apps/desktop/             Electron 桌面壳（内嵌 API、系统密钥加密、工作区切换）
+packages/core/            Agent 循环、预算、工具注册、事件折叠、错误分类、API 契约
+packages/provider/        OpenAI 兼容 Provider（含流式）与 Mock Provider
+packages/tools/           工作区文件工具、只读 Git 工具、命令执行工具与路径约束
+tests/                    Vitest（单元、集成、安全）
+tools/powershell/         PowerShell 客户端模块（外部 Agent 接入）
+spec/                     交接包中的规格文档（唯一事实来源）
+docs/                     审查报告与项目文档
+data/                     运行数据（已 gitignore）
+workspaces/               本地工作区（已 gitignore）
+```
+
+## 开发命令
+
+```bash
+pnpm typecheck       # 根工程（含桌面）+ apps/web
+pnpm test            # Vitest
+pnpm build           # 构建前端
+pnpm desktop:bundle  # 打包 Electron 主进程
+pnpm desktop:dist    # 前端 + 桌面安装包
+pnpm format          # Prettier
+```
+
+## 安全边界
+
+- API 默认只监听 `127.0.0.1`；桌面版使用随机本地端口。
+- 命令执行是**审批闸门后的有限能力**，不是沙箱：`ask` 策略下逐条审批，工作目录限制在工作区，命令超时与输出上限由服务端强制，环境变量中的 Harness 与模型密钥会被清除；`allow_always` 意味着该工作区以后同类命令不再询问，请只在可信项目中使用。不需要时可设 `HARNESS_ALLOW_COMMANDS=false` 关闭。
+- 文件工具只访问选定工作区：拒绝绝对路径、盘符前缀、UNC 路径与所有符号链接（含 Junction）。
+- 凭据文件（`.env`、`.env.*`、`.npmrc`、`.netrc`、`id_rsa`、`id_ed25519`、`*.pem`、`*.key`、`*.p12`、`*.pfx`、`*.keystore`）不可读写，搜索时跳过。
+- 写文件默认需要人工审批；每次变更记录前后内容，可回滚；文件被外部修改后拒绝回滚。
+- Git 工具只读，禁用仓库钩子并忽略系统配置。
+- 模型输出与仓库内容一律按不可信数据处理；模型生成的修改必须人工审查。
+- 不要把密钥放进工作区，不要提交 `.env` 或 `data/`。
+
+公众部署前必须完成认证与租户授权、隔离沙箱、网络出口策略、资源限制、审计日志与安全测试（见 `spec/SECURITY.md`）。
+
+## 已知限制
+
+- 事件总线与任务运行都在单进程内，不支持多实例共享数据目录。
+- 变更回滚基于任务写入时捕获的前后内容（超过 `MAX_DIFF_BYTES` 的变更不能自动回滚），不是补丁序列。
+- 只读 Git 集成：不做提交、分支或冲突处理。
+- 命令执行只做审批、超时与输出截断，不是安全沙箱；`allow_always` 后 Agent 可在工作区内执行任意命令。
+- 没有独立的测试运行器；测试通过 `run_command` 由 Agent 自行发起。
+- 真实模型链路未在本机验证（无密钥），Provider 逻辑由注入 `fetch` 的单元测试覆盖。

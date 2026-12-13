@@ -1,0 +1,19 @@
+appId: com.responseharness.app
+productName: Response Harness
+directories:
+  output: release
+electronDist: node_modules/electron/dist
+npmRebuild: false
+files:
+  - dist/**/*
+  - package.json
+extraResources:
+  - from: ../web/dist
+    to: web
+win:
+  target:
+    - nsis
+    - portable
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true

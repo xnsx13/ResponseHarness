@@ -1,0 +1,25 @@
+node_modules/
+dist/
+release*/
+.env
+.env.*
+!.env.example
+workspaces/*
+!workspaces/.gitkeep
+data/
+coverage/
+*.log
+.DS_Store
+.vite/
+
+# Internal Phase 1 process reports (DSH track); kept locally only.
+docs/phase1/
+*.db
+*.sqlite
+.vscode/
+.idea/
+Thumbs.db
+
+# Generated license-command output without usable data (kept locally).
+docs/phase0/spike/licenses-prod.json
+docs/phase0/spike/licenses-prod.err

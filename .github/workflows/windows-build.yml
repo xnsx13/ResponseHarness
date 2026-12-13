@@ -1,0 +1,203 @@
+name: Windows build
+
+# Public repository CI: test, typecheck, build and produce the unsigned
+# Windows desktop installers. No release, signing, update feed or deployment.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    name: Windows 22 / test and package
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up pnpm 10.0.0
+        uses: pnpm/action-setup@v5.0.0
+        with:
+          package_json_file: package.json
+          run_install: false
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v7.0.0
+        with:
+          node-version: "22"
+
+      - name: Check runtime and lockfile
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $node = (node --version).Trim()
+          $pnpm = (pnpm --version).Trim()
+          Write-Host "node=$node pnpm=$pnpm"
+          if ([int]($node.TrimStart('v').Split('.')[0]) -lt 22) { throw "Node 22 or newer is required, found $node" }
+          if ($pnpm -ne '10.0.0') { throw "expected pnpm 10.0.0, found $pnpm" }
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Test
+        run: pnpm test
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Format check
+        run: pnpm format:check
+
+      - name: Build web assets
+        run: pnpm build
+
+      - name: Build Windows installers
+        run: pnpm desktop:dist
+
+      - name: Verify installer artifacts
+        id: artifacts
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $release = Join-Path $env:GITHUB_WORKSPACE 'apps/desktop/release'
+          if (-not (Test-Path -LiteralPath $release)) { throw "release directory not found: $release" }
+          $installers = @(Get-ChildItem -LiteralPath $release -Filter 'Response Harness Setup *.exe' -File)
+          if ($installers.Count -ne 1) {
+            throw "expected one NSIS installer, found $($installers.Count) in $release"
+          }
+          $installer = $installers[0]
+          $sizeMb = [math]::Round($installer.Length / 1MB, 1)
+          if ($sizeMb -lt 50 -or $sizeMb -gt 1024) { throw "unexpected installer size: $sizeMb MB" }
+          if (-not (Test-Path -LiteralPath (Join-Path $release 'win-unpacked/Response Harness.exe'))) {
+            throw 'missing release/win-unpacked/Response Harness.exe'
+          }
+          Write-Host "installer=$($installer.FullName) size=$sizeMb MB"
+          "installer=$($installer.FullName)" >> $env:GITHUB_OUTPUT
+
+      - name: Install, start, verify and uninstall
+        env:
+          RESPONSE_INSTALLER: ${{ steps.artifacts.outputs.installer }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $installer = $env:RESPONSE_INSTALLER
+
+          $install = Start-Process -FilePath $installer -ArgumentList '/S' -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw "silent install exited with $($install.ExitCode)" }
+
+          $uninstallRoots = @(
+            'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall',
+            'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall',
+            'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall'
+          )
+          $entry = $null
+          $deadline = (Get-Date).AddSeconds(60)
+          while ($null -eq $entry -and (Get-Date) -lt $deadline) {
+            $entries = @(foreach ($root in $uninstallRoots) {
+              Get-ChildItem -LiteralPath $root -ErrorAction SilentlyContinue |
+                ForEach-Object { Get-ItemProperty -LiteralPath $_.PSPath } |
+                Where-Object { $_.DisplayName -eq 'Response Harness' }
+            })
+            $entry = $entries | Select-Object -First 1
+            if ($null -eq $entry) { Start-Sleep -Seconds 3 }
+          }
+          if ($null -eq $entry) { throw 'Response Harness uninstall entry not found' }
+
+          $location = $entry.InstallLocation
+          if ([string]::IsNullOrWhiteSpace($location) -and $entry.UninstallString) {
+            $uninstallPath = $null
+            if ($entry.UninstallString -match '^\s*"([^"]+)"') { $uninstallPath = $matches[1] }
+            elseif ($entry.UninstallString -match '^\s*([^\s]+\.exe)') { $uninstallPath = $matches[1] }
+            if (-not [string]::IsNullOrWhiteSpace($uninstallPath)) { $location = Split-Path -Parent $uninstallPath }
+          }
+          if ([string]::IsNullOrWhiteSpace($location)) { throw 'cannot resolve the installation directory' }
+          $exe = Join-Path $location 'Response Harness.exe'
+          if (-not (Test-Path -LiteralPath $exe)) { throw "installed executable not found: $exe" }
+          Write-Host "installed executable=$exe"
+
+          Get-Process -Name 'Response Harness' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          $serverFile = Join-Path $env:APPDATA 'Response Harness/server.json'
+          Remove-Item -LiteralPath $serverFile -Force -ErrorAction SilentlyContinue
+
+          $app = Start-Process -FilePath $exe -PassThru -ArgumentList '--disable-gpu', '--remote-debugging-port=9444'
+          $server = $null
+          $deadline = (Get-Date).AddSeconds(120)
+          while ($null -eq $server -and (Get-Date) -lt $deadline) {
+            if ($app.HasExited) { throw "application exited during startup with $($app.ExitCode)" }
+            if (Test-Path -LiteralPath $serverFile) {
+              try { $server = Get-Content -LiteralPath $serverFile -Raw | ConvertFrom-Json } catch { $server = $null }
+            }
+            if ($null -eq $server) { Start-Sleep -Seconds 3 }
+          }
+          if ($null -eq $server) { throw 'desktop server.json was not written within 120 seconds' }
+
+          $health = Invoke-RestMethod -Uri "$($server.url)/health" -TimeoutSec 10
+          Write-Host "health=$($health | ConvertTo-Json -Compress)"
+          if ($health.status -ne 'ok' -or $health.name -ne 'Response Harness') {
+            throw "unexpected health payload: $($health | ConvertTo-Json -Compress)"
+          }
+
+          $page = $null
+          $deadline = (Get-Date).AddSeconds(60)
+          while ($null -eq $page -and (Get-Date) -lt $deadline) {
+            try {
+              $targets = Invoke-RestMethod -Uri 'http://127.0.0.1:9444/json/list' -TimeoutSec 3
+              $page = @($targets) | Where-Object { $_.type -eq 'page' -and $_.url -notlike 'devtools://*' } | Select-Object -First 1
+            }
+            catch {
+              # The renderer target is unavailable until the window loads.
+            }
+            if ($null -eq $page) { Start-Sleep -Seconds 3 }
+          }
+          if ($null -eq $page) { throw 'renderer did not expose a page target' }
+          Write-Host "renderer title=$($page.title) url=$($page.url)"
+          if ($page.title -ne 'Response Harness') { throw "unexpected renderer title: $($page.title)" }
+
+          Stop-Process -Id $app.Id -Force
+          Start-Sleep -Seconds 3
+          foreach ($running in Get-Process -ErrorAction SilentlyContinue) {
+            try {
+              if ($running.Path -and $running.Path.StartsWith($location, [StringComparison]::OrdinalIgnoreCase)) {
+                Stop-Process -Id $running.Id -Force -ErrorAction SilentlyContinue
+              }
+            }
+            catch {
+              # Protected processes do not expose Path; they are never the installed app.
+            }
+          }
+          Start-Sleep -Seconds 2
+
+          $uninstaller = Join-Path $location 'Uninstall Response Harness.exe'
+          if (-not (Test-Path -LiteralPath $uninstaller)) {
+            $candidate = Get-ChildItem -LiteralPath $location -Filter 'Uninstall*.exe' -File -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($null -ne $candidate) { $uninstaller = $candidate.FullName }
+          }
+          if (-not (Test-Path -LiteralPath $uninstaller)) { throw "uninstaller not found under $location" }
+          $uninstall = Start-Process -FilePath $uninstaller -ArgumentList '/S' -Wait -PassThru
+          if ($uninstall.ExitCode -ne 0) { throw "silent uninstall exited with $($uninstall.ExitCode)" }
+          $deadline = (Get-Date).AddSeconds(120)
+          while ((Get-Date) -lt $deadline -and (Test-Path -LiteralPath $exe)) { Start-Sleep -Seconds 3 }
+          if (Test-Path -LiteralPath $exe) { throw "uninstall left the executable behind: $exe" }
+          Write-Host 'install, startup, health, branding and uninstall checks passed'
+
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v7.0.1
+        with:
+          name: response-harness-windows-x64
+          path: |
+            apps/desktop/release/*.exe
+            apps/desktop/release/*.blockmap
+            apps/desktop/release/*.yml
+          if-no-files-found: error
+          retention-days: 14

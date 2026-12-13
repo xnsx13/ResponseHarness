@@ -1,0 +1,221 @@
+import type {
+  ApiErrorBody,
+  ChangeInfo,
+  CreateSessionRequest,
+  CreateTaskRequest,
+  FileContent,
+  FileEntry,
+  GitDiffInfo,
+  GitStatusInfo,
+  HealthInfo,
+  ModelConfigInfo,
+  ModelTestResult,
+  SessionDetail,
+  SessionInfo,
+  TaskDetail,
+  TaskEvent,
+  TaskEventType,
+  TaskInfo,
+  ToolPolicy,
+  UpsertModelRequest,
+  WorkspaceInfo
+} from "@response-harness/core";
+
+export class ApiError extends Error {
+  readonly code: string;
+  readonly requestId?: string;
+  readonly status?: number;
+
+  constructor(code: string, message: string, requestId?: string, status?: number) {
+    super(message);
+    this.name = "ApiError";
+    this.code = code;
+    if (requestId !== undefined) this.requestId = requestId;
+    if (status !== undefined) this.status = status;
+  }
+}
+
+export interface RuntimeSettingsInfo {
+  toolPolicy: ToolPolicy;
+  gitAvailable: boolean;
+  commandsEnabled: boolean;
+  dataDir: string;
+  keyStorage: string;
+}
+
+export interface DirectoryListing {
+  entries: FileEntry[];
+  remaining: number;
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(path, init);
+  const text = await response.text();
+  let data: unknown = null;
+  if (text) {
+    try {
+      data = JSON.parse(text);
+    } catch {
+      data = null;
+    }
+  }
+
+  if (!response.ok) {
+    const body = data as ApiErrorBody | null;
+    throw new ApiError(
+      body?.error?.code ?? "http_error",
+      body?.error?.message ?? `请求失败（HTTP ${response.status}）`,
+      body?.error?.requestId,
+      response.status
+    );
+  }
+  return data as T;
+}
+
+function json(body: unknown): RequestInit {
+  return {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body)
+  };
+}
+
+const workspace = (id: string): string => `/api/v1/workspaces/${encodeURIComponent(id)}`;
+
+export const api = {
+  health: (): Promise<HealthInfo> => request<HealthInfo>("/health"),
+  settings: (): Promise<RuntimeSettingsInfo> => request<RuntimeSettingsInfo>("/api/v1/settings"),
+  updateSettings: (toolPolicy: ToolPolicy): Promise<{ toolPolicy: ToolPolicy }> =>
+    request<{ toolPolicy: ToolPolicy }>("/api/v1/settings", {
+      ...json({ toolPolicy }),
+      method: "PUT"
+    }),
+
+  workspaces: (): Promise<{ workspaces: WorkspaceInfo[] }> =>
+    request<{ workspaces: WorkspaceInfo[] }>("/api/v1/workspaces"),
+  createWorkspace: (id: string): Promise<WorkspaceInfo> =>
+    request<WorkspaceInfo>("/api/v1/workspaces", json({ id })),
+
+  listFiles: (workspaceId: string, path: string): Promise<DirectoryListing> =>
+    request<DirectoryListing>(`${workspace(workspaceId)}/files?path=${encodeURIComponent(path)}`),
+  readFile: (workspaceId: string, path: string): Promise<FileContent> =>
+    request<FileContent>(`${workspace(workspaceId)}/file?path=${encodeURIComponent(path)}`),
+  writeFile: (workspaceId: string, path: string, content: string): Promise<{ changed: boolean }> =>
+    request<{ changed: boolean }>(`${workspace(workspaceId)}/file`, {
+      ...json({ path, content }),
+      method: "PUT"
+    }),
+
+  gitStatus: (workspaceId: string): Promise<GitStatusInfo> =>
+    request<GitStatusInfo>(`${workspace(workspaceId)}/git/status`),
+  gitDiff: (workspaceId: string, path?: string): Promise<GitDiffInfo> =>
+    request<GitDiffInfo>(
+      `${workspace(workspaceId)}/git/diff${path ? `?path=${encodeURIComponent(path)}` : ""}`
+    ),
+
+  sessions: (): Promise<{ sessions: SessionInfo[] }> =>
+    request<{ sessions: SessionInfo[] }>("/api/v1/sessions"),
+  createSession: (body: CreateSessionRequest): Promise<SessionInfo> =>
+    request<SessionInfo>("/api/v1/sessions", json(body)),
+  session: (id: string): Promise<SessionDetail> =>
+    request<SessionDetail>(`/api/v1/sessions/${encodeURIComponent(id)}`),
+  deleteSession: (id: string): Promise<void> =>
+    request<void>(`/api/v1/sessions/${encodeURIComponent(id)}`, { method: "DELETE" }),
+
+  createTask: (body: CreateTaskRequest): Promise<TaskInfo> =>
+    request<TaskInfo>("/api/v1/tasks", json(body)),
+  task: (id: string): Promise<TaskDetail> =>
+    request<TaskDetail>(`/api/v1/tasks/${encodeURIComponent(id)}`),
+  taskLog: (id: string): Promise<{ events: TaskEvent[] }> =>
+    request<{ events: TaskEvent[] }>(`/api/v1/tasks/${encodeURIComponent(id)}/log`),
+  cancelTask: (id: string): Promise<{ cancelled: boolean; state: string }> =>
+    request<{ cancelled: boolean; state: string }>(
+      `/api/v1/tasks/${encodeURIComponent(id)}/cancel`,
+      { method: "POST" }
+    ),
+  respondApproval: (
+    taskId: string,
+    approvalId: string,
+    value: "allow" | "deny" | "allow_always"
+  ): Promise<{ ok: boolean }> =>
+    request<{ ok: boolean }>(
+      `/api/v1/tasks/${encodeURIComponent(taskId)}/approvals`,
+      json({ approvalId, value })
+    ),
+  resolveChange: (
+    taskId: string,
+    changeId: string,
+    action: "accept" | "reject"
+  ): Promise<ChangeInfo> =>
+    request<ChangeInfo>(
+      `/api/v1/tasks/${encodeURIComponent(taskId)}/changes`,
+      json({ changeId, action })
+    ),
+
+  models: (): Promise<{ models: ModelConfigInfo[] }> =>
+    request<{ models: ModelConfigInfo[] }>("/api/v1/models"),
+  createModel: (body: UpsertModelRequest): Promise<ModelConfigInfo> =>
+    request<ModelConfigInfo>("/api/v1/models", json(body)),
+  updateModel: (id: string, body: UpsertModelRequest): Promise<ModelConfigInfo> =>
+    request<ModelConfigInfo>(`/api/v1/models/${encodeURIComponent(id)}`, {
+      ...json(body),
+      method: "PUT"
+    }),
+  deleteModel: (id: string): Promise<void> =>
+    request<void>(`/api/v1/models/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  testModel: (id: string): Promise<ModelTestResult> =>
+    request<ModelTestResult>(`/api/v1/models/${encodeURIComponent(id)}/test`, { method: "POST" })
+};
+
+const TASK_EVENT_TYPES: TaskEventType[] = [
+  "task.queued",
+  "task.started",
+  "task.state",
+  "message.delta",
+  "message.completed",
+  "tool.created",
+  "tool.updated",
+  "approval.requested",
+  "approval.resolved",
+  "file.changed",
+  "change.updated",
+  "task.finished"
+];
+
+/**
+ * Subscribes to a task event stream. The server replays everything after
+ * `afterSeq` and then pushes live events, so a reconnect never loses a step.
+ */
+export function subscribeTaskEvents(
+  taskId: string,
+  afterSeq: number,
+  onEvent: (event: TaskEvent) => void,
+  onClosed: () => void
+): () => void {
+  const source = new EventSource(
+    `/api/v1/tasks/${encodeURIComponent(taskId)}/events?after_seq=${afterSeq}`
+  );
+  let closed = false;
+  const close = (): void => {
+    if (closed) return;
+    closed = true;
+    source.close();
+  };
+
+  for (const type of TASK_EVENT_TYPES) {
+    source.addEventListener(type, (message) => {
+      const event = JSON.parse((message as MessageEvent<string>).data) as TaskEvent;
+      onEvent(event);
+      if (event.type === "task.finished") {
+        close();
+        onClosed();
+      }
+    });
+  }
+  source.onerror = () => {
+    close();
+    onClosed();
+  };
+
+  return close;
+}

@@ -1,0 +1,234 @@
+import type {
+  AgentBudget,
+  AgentResult,
+  ApprovalValue,
+  FileChange,
+  RiskLevel,
+  TaskStatus,
+  ToolCallRecord,
+  ToolErrorInfo,
+  ToolPolicy
+} from "./types.js";
+
+/* Workspaces and files */
+
+export interface WorkspaceInfo {
+  id: string;
+}
+
+export interface FileEntry {
+  name: string;
+  /** Workspace-relative path with forward slashes. */
+  path: string;
+  kind: "dir" | "file" | "link";
+  size?: number;
+}
+
+export interface FileContent {
+  path: string;
+  content: string | null;
+  size: number;
+  truncated: boolean;
+  binary: boolean;
+}
+
+export interface GitStatusInfo {
+  isRepo: boolean;
+  branch: string | null;
+  staged: string[];
+  unstaged: string[];
+  untracked: string[];
+}
+
+export interface GitDiffInfo {
+  isRepo: boolean;
+  diff: string;
+  truncated: boolean;
+}
+
+/* Models */
+
+export interface ModelConfigInfo {
+  id: string;
+  label: string;
+  kind: "openai-compatible" | "mock";
+  baseUrl: string;
+  model: string;
+  temperature: number;
+  timeoutMs: number;
+  hasKey: boolean;
+  isDefault: boolean;
+  createdAt: number;
+}
+
+export interface UpsertModelRequest {
+  label: string;
+  kind?: "openai-compatible" | "mock";
+  baseUrl?: string;
+  model: string;
+  /** Omitted leaves the stored key unchanged; an empty string clears it. */
+  apiKey?: string;
+  temperature?: number;
+  timeoutMs?: number;
+  isDefault?: boolean;
+}
+
+export interface ModelTestResult {
+  ok: boolean;
+  message: string;
+  latencyMs: number;
+}
+
+/* Sessions and tasks */
+
+export interface SessionInfo {
+  id: string;
+  title: string;
+  workspaceId: string;
+  modelId: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface CreateSessionRequest {
+  title?: string;
+  workspaceId: string;
+  modelId?: string;
+}
+
+export interface TaskOptions {
+  maxSteps?: number;
+  maxToolCalls?: number;
+  maxWallClockMs?: number;
+}
+
+export interface CreateTaskRequest {
+  sessionId?: string;
+  workspaceId: string;
+  prompt: string;
+  modelId?: string;
+  options?: TaskOptions;
+}
+
+export type TaskState = "queued" | "running" | "waiting_approval" | TaskStatus;
+
+export interface TaskInfo {
+  id: string;
+  sessionId: string;
+  workspaceId: string;
+  modelId: string | null;
+  prompt: string;
+  state: TaskState;
+  createdAt: number;
+  updatedAt: number;
+  startedAt: number | null;
+  finishedAt: number | null;
+  budget: AgentBudget;
+  lastSeq: number;
+}
+
+export type TaskPart =
+  { kind: "text"; id: string; text: string } | { kind: "tool"; id: string; record: ToolCallRecord };
+
+export interface ApprovalInfo {
+  id: string;
+  taskId: string;
+  toolCallId: string;
+  toolName: string;
+  riskLevel: RiskLevel;
+  argsPreview: string;
+  status: "pending" | "resolved";
+  value?: ApprovalValue | "cancelled";
+  createdAt: number;
+  resolvedAt?: number;
+}
+
+export type ChangeStatus = "pending" | "accepted" | "rejected";
+
+export interface ChangeInfo extends FileChange {
+  id: string;
+  taskId: string;
+  status: ChangeStatus;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface TaskDetail extends TaskInfo {
+  parts: TaskPart[];
+  approvals: ApprovalInfo[];
+  changes: ChangeInfo[];
+  answer: string;
+  stopReason?: string;
+  error?: ToolErrorInfo;
+  usage: AgentResult["usage"];
+  steps: number;
+  toolCalls: number;
+  modelRequests: number;
+  durationMs: number | null;
+}
+
+export interface SessionDetail extends SessionInfo {
+  tasks: TaskDetail[];
+}
+
+/* Events */
+
+export type TaskEventType =
+  | "task.queued"
+  | "task.started"
+  | "task.state"
+  | "message.delta"
+  | "message.completed"
+  | "tool.created"
+  | "tool.updated"
+  | "approval.requested"
+  | "approval.resolved"
+  | "file.changed"
+  | "change.updated"
+  | "task.finished";
+
+export interface TaskEvent {
+  taskId: string;
+  seq: number;
+  type: TaskEventType;
+  ts: number;
+  payload: Record<string, unknown>;
+}
+
+/* Runtime */
+
+export interface RuntimeLimits extends AgentBudget {
+  maxFileBytes: number;
+  maxListEntries: number;
+  maxSearchResults: number;
+  maxDiffBytes: number;
+}
+
+export interface RuntimeSettings {
+  toolPolicy: ToolPolicy;
+  gitAvailable: boolean;
+  commandsEnabled: boolean;
+  dataDir: string;
+}
+
+export interface HealthInfo {
+  status: "ok";
+  name: string;
+  version: string;
+  provider: {
+    kind: string;
+    model: string;
+    configured: boolean;
+  };
+  limits: RuntimeLimits;
+  settings: RuntimeSettings;
+}
+
+export interface ApiErrorBody {
+  error: {
+    code: string;
+    message: string;
+    requestId: string;
+    details?: unknown;
+  };
+}

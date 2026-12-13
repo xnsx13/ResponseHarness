@@ -1,0 +1,602 @@
+import { execFile } from "node:child_process";
+import fs from "node:fs/promises";
+import path from "node:path";
+import { promisify } from "node:util";
+import fastifyStatic from "@fastify/static";
+import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
+import { z } from "zod";
+import {
+  HarnessError,
+  isHarnessError,
+  type AgentBudget,
+  type ApiErrorBody,
+  type ErrorCode,
+  type FileContent,
+  type HealthInfo,
+  type ModelProvider,
+  type SessionDetail,
+  type SessionInfo,
+  type TaskDetail,
+  type TaskEvent,
+  type TaskInfo,
+  type TaskOptions,
+  type TaskState,
+  type WorkspaceInfo
+} from "@response-harness/core";
+import {
+  gitDiff,
+  gitStatus,
+  listDirectory,
+  readTextFile,
+  writeTextFile
+} from "@response-harness/tools";
+import { resolveChange } from "./changes.js";
+import { EventHub } from "./events.js";
+import { createFileKeyStore, type KeyCodec } from "./keystore.js";
+import { ModelRegistry } from "./models.js";
+import { TaskRunner } from "./runner.js";
+import {
+  approvalSchema,
+  changeSchema,
+  createSessionSchema,
+  createTaskSchema,
+  createWorkspaceSchema,
+  updateSettingsSchema,
+  upsertModelSchema,
+  workspaceIdSchema,
+  writeFileSchema
+} from "./schemas.js";
+import type { ApiSettings } from "./settings.js";
+import { Store, type ModelConfigRecord } from "./store.js";
+import { buildTaskDetail } from "./task-view.js";
+import {
+  assertWorkspaceDirectory,
+  createWorkspace,
+  listWorkspaces,
+  workspacePath
+} from "./workspaces.js";
+
+const execFileAsync = promisify(execFile);
+const ACTIVE_STATES = new Set<TaskState>(["queued", "running", "waiting_approval"]);
+const HEARTBEAT_MS = 15_000;
+
+export interface BuildAppOptions {
+  settings: ApiSettings;
+  logger?: boolean;
+  /** Supplied by the desktop shell so API keys are encrypted by the OS. */
+  keyCodec?: KeyCodec;
+  /** Skips the git probe; used by tests. */
+  gitAvailable?: boolean;
+  /** Replaces provider construction; used by tests. */
+  providerFactory?: (record: ModelConfigRecord) => ModelProvider;
+}
+
+const STATUS_BY_CODE: Record<ErrorCode, number> = {
+  invalid_request: 400,
+  payload_too_large: 413,
+  not_found: 404,
+  workspace_not_found: 404,
+  workspace_exists: 409,
+  workspace_invalid: 400,
+  workspace_escape: 400,
+  secret_file_blocked: 403,
+  file_too_large: 413,
+  unsupported_file: 415,
+  provider_unconfigured: 503,
+  provider_timeout: 504,
+  provider_aborted: 499,
+  provider_auth: 502,
+  provider_rate_limited: 502,
+  provider_bad_request: 502,
+  provider_upstream: 502,
+  provider_network: 502,
+  provider_invalid_response: 502,
+  provider_truncated: 502,
+  tool_unknown: 400,
+  tool_denied: 403,
+  tool_invalid_input: 400,
+  tool_failed: 500,
+  tool_timeout: 504,
+  tool_cancelled: 499,
+  budget_exceeded: 429,
+  task_timeout: 504,
+  task_cancelled: 499,
+  internal: 500
+};
+
+function errorBody(
+  code: string,
+  message: string,
+  requestId: string,
+  details?: unknown
+): ApiErrorBody {
+  return {
+    error: {
+      code,
+      message,
+      requestId,
+      ...(details === undefined ? {} : { details })
+    }
+  };
+}
+
+function parseBody<T>(schema: z.ZodType<T>, body: unknown): T {
+  const parsed = schema.safeParse(body);
+  if (!parsed.success) {
+    throw new HarnessError("invalid_request", "Request body validation failed.", {
+      details: { issues: parsed.error.issues }
+    });
+  }
+  return parsed.data;
+}
+
+function param(request: FastifyRequest, name: string): string {
+  const value = (request.params as Record<string, string | undefined>)[name];
+  if (value === undefined) {
+    throw new HarnessError("invalid_request", `Missing path parameter "${name}".`);
+  }
+  return value;
+}
+
+function queryValue(request: FastifyRequest, name: string): string | undefined {
+  return (request.query as Record<string, string | undefined>)[name];
+}
+
+function clampBudget(base: AgentBudget, options: TaskOptions | undefined): AgentBudget {
+  const clamp = (requested: number | undefined, max: number): number =>
+    requested === undefined ? max : Math.min(Math.max(1, Math.floor(requested)), max);
+  return {
+    ...base,
+    maxSteps: clamp(options?.maxSteps, base.maxSteps),
+    maxToolCalls: clamp(options?.maxToolCalls, base.maxToolCalls),
+    maxWallClockMs: clamp(options?.maxWallClockMs, base.maxWallClockMs)
+  };
+}
+
+async function probeGit(gitPath: string): Promise<boolean> {
+  try {
+    await execFileAsync(gitPath, ["--version"], { timeout: 5_000, windowsHide: true });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function buildApp(options: BuildAppOptions): Promise<FastifyInstance> {
+  const { settings } = options;
+
+  const store = new Store(settings.dataDir);
+  await store.init();
+  if (store.isNew) {
+    await store.updateSettings({ toolPolicy: settings.toolPolicy });
+  }
+  const keys = createFileKeyStore(path.join(settings.dataDir, "keys.json"), options.keyCodec);
+  const models = new ModelRegistry(
+    store,
+    keys,
+    settings,
+    options.providerFactory === undefined ? {} : { createProvider: options.providerFactory }
+  );
+  await models.seed();
+
+  const hub = new EventHub();
+  const gitAvailable = options.gitAvailable ?? (await probeGit(settings.gitPath));
+  const runner = new TaskRunner({ settings, store, hub, models, gitAvailable });
+  await runner.recoverInterrupted();
+
+  const app = Fastify({
+    logger: options.logger ?? false,
+    bodyLimit: 4 * 1024 * 1024,
+    requestTimeout: 0,
+    connectionTimeout: 0
+  });
+
+  app.addHook("onClose", async () => {
+    await runner.shutdown();
+  });
+
+  app.setErrorHandler((error, request, reply) => {
+    if (isHarnessError(error)) {
+      const status = STATUS_BY_CODE[error.code] ?? 500;
+      request.log.warn({ code: error.code, status }, error.message);
+      return reply
+        .code(status)
+        .send(
+          errorBody(
+            error.code,
+            error.message,
+            request.id,
+            error.code === "invalid_request" ? error.details : undefined
+          )
+        );
+    }
+
+    const statusCode =
+      typeof (error as { statusCode?: unknown }).statusCode === "number"
+        ? (error as { statusCode: number }).statusCode
+        : 500;
+    if (statusCode === 413) {
+      return reply
+        .code(413)
+        .send(errorBody("payload_too_large", "The request body is too large.", request.id));
+    }
+    if (statusCode >= 400 && statusCode < 500) {
+      return reply
+        .code(statusCode)
+        .send(errorBody("invalid_request", "The request could not be processed.", request.id));
+    }
+    request.log.error(error);
+    return reply.code(500).send(errorBody("internal", "Internal server error.", request.id));
+  });
+
+  const requireTask = (id: string): TaskInfo => {
+    const task = store.getTask(id);
+    if (!task) throw new HarnessError("not_found", "The task does not exist.");
+    return task;
+  };
+
+  const requireWorkspace = async (id: string | undefined): Promise<string> => {
+    const parsed = workspaceIdSchema.safeParse(id);
+    if (!parsed.success) {
+      throw new HarnessError("invalid_request", "Invalid workspace id.");
+    }
+    const absolute = workspacePath(settings.workspaceRoot, parsed.data);
+    await assertWorkspaceDirectory(absolute);
+    return absolute;
+  };
+
+  const detailOf = (task: TaskInfo): TaskDetail => buildTaskDetail(task, store.readEvents(task.id));
+
+  /* Health and settings */
+
+  app.get("/health", async (): Promise<HealthInfo> => {
+    const defaultId = models.defaultId();
+    const record = defaultId ? store.getModelConfig(defaultId) : undefined;
+    return {
+      status: "ok",
+      name: "Response Harness",
+      version: settings.version,
+      provider: {
+        kind: record?.kind ?? settings.providerKind,
+        model: record?.model ?? "",
+        configured: record !== undefined
+      },
+      limits: {
+        ...settings.budget,
+        maxFileBytes: settings.toolLimits.maxFileBytes,
+        maxListEntries: settings.toolLimits.maxListEntries,
+        maxSearchResults: settings.toolLimits.maxSearchResults,
+        maxDiffBytes: settings.toolLimits.maxDiffBytes
+      },
+      settings: {
+        toolPolicy: store.settings.toolPolicy,
+        gitAvailable,
+        commandsEnabled: settings.allowCommands,
+        dataDir: settings.dataDir
+      }
+    };
+  });
+
+  app.get("/api/v1/settings", async () => ({
+    toolPolicy: store.settings.toolPolicy,
+    gitAvailable,
+    commandsEnabled: settings.allowCommands,
+    dataDir: settings.dataDir,
+    keyStorage: keys.describe()
+  }));
+
+  app.put("/api/v1/settings", async (request) => {
+    const body = parseBody(updateSettingsSchema, request.body);
+    const updated = await store.updateSettings({ toolPolicy: body.toolPolicy });
+    return { toolPolicy: updated.toolPolicy };
+  });
+
+  /* Workspaces, files and git */
+
+  app.get("/api/v1/workspaces", async (): Promise<{ workspaces: WorkspaceInfo[] }> => ({
+    workspaces: await listWorkspaces(settings.workspaceRoot)
+  }));
+
+  app.post("/api/v1/workspaces", async (request, reply) => {
+    const body = parseBody(createWorkspaceSchema, request.body);
+    const workspace = await createWorkspace(settings.workspaceRoot, body.id);
+    return reply.code(201).send(workspace);
+  });
+
+  app.get("/api/v1/workspaces/:id/files", async (request) => {
+    const workspace = await requireWorkspace(param(request, "id"));
+    const listing = await listDirectory(
+      workspace,
+      queryValue(request, "path") || ".",
+      settings.toolLimits.maxListEntries
+    );
+    return listing;
+  });
+
+  app.get("/api/v1/workspaces/:id/file", async (request): Promise<FileContent> => {
+    const workspace = await requireWorkspace(param(request, "id"));
+    const target = queryValue(request, "path");
+    if (!target) throw new HarnessError("invalid_request", "A path query parameter is required.");
+    const file = await readTextFile(
+      workspace,
+      target,
+      settings.toolLimits.maxFileBytes,
+      settings.toolLimits.maxFileBytes
+    );
+    return {
+      path: target,
+      content: file.content,
+      size: file.size,
+      truncated: file.truncated,
+      binary: false
+    };
+  });
+
+  app.put("/api/v1/workspaces/:id/file", async (request) => {
+    const workspace = await requireWorkspace(param(request, "id"));
+    const body = parseBody(writeFileSchema, request.body);
+    const outcome = await writeTextFile(workspace, body.path, body.content, settings.toolLimits);
+    return {
+      path: body.path,
+      changed: outcome.changed,
+      bytes: Buffer.byteLength(body.content, "utf8")
+    };
+  });
+
+  app.get("/api/v1/workspaces/:id/git/status", async (request) => {
+    const workspace = await requireWorkspace(param(request, "id"));
+    if (!gitAvailable) {
+      return { isRepo: false, branch: null, staged: [], unstaged: [], untracked: [] };
+    }
+    return gitStatus(workspace, { gitPath: settings.gitPath });
+  });
+
+  app.get("/api/v1/workspaces/:id/git/diff", async (request) => {
+    const workspace = await requireWorkspace(param(request, "id"));
+    if (!gitAvailable) return { isRepo: false, diff: "", truncated: false };
+    return gitDiff(
+      workspace,
+      {
+        gitPath: settings.gitPath,
+        maxOutputBytes: settings.toolLimits.maxDiffBytes
+      },
+      undefined,
+      queryValue(request, "path")
+    );
+  });
+
+  /* Sessions */
+
+  app.get("/api/v1/sessions", async (): Promise<{ sessions: SessionInfo[] }> => ({
+    sessions: store.listSessions()
+  }));
+
+  app.post("/api/v1/sessions", async (request, reply) => {
+    const body = parseBody(createSessionSchema, request.body);
+    await requireWorkspace(body.workspaceId);
+    const session = store.createSession({
+      title: body.title?.trim() || "新会话",
+      workspaceId: body.workspaceId,
+      modelId: body.modelId ?? models.defaultId()
+    });
+    await store.save();
+    return reply.code(201).send(session);
+  });
+
+  app.get("/api/v1/sessions/:id", async (request): Promise<SessionDetail> => {
+    const session = store.getSession(param(request, "id"));
+    if (!session) throw new HarnessError("not_found", "The session does not exist.");
+    return {
+      ...session,
+      tasks: store.listTasks(session.id).map((task) => detailOf(task))
+    };
+  });
+
+  app.delete("/api/v1/sessions/:id", async (request, reply) => {
+    const id = param(request, "id");
+    const session = store.getSession(id);
+    if (!session) throw new HarnessError("not_found", "The session does not exist.");
+    for (const task of store.listTasks(id)) runner.cancel(task.id);
+    await store.deleteSession(id);
+    return reply.code(204).send();
+  });
+
+  /* Tasks */
+
+  app.post("/api/v1/tasks", async (request, reply) => {
+    const body = parseBody(createTaskSchema, request.body);
+    await requireWorkspace(body.workspaceId);
+    await models.resolve(body.modelId ?? null);
+
+    let sessionId = body.sessionId;
+    if (sessionId) {
+      const session = store.getSession(sessionId);
+      if (!session) throw new HarnessError("not_found", "The session does not exist.");
+      if (session.workspaceId !== body.workspaceId) {
+        throw new HarnessError("invalid_request", "The session belongs to another workspace.");
+      }
+    } else {
+      const session = store.createSession({
+        title: body.prompt.trim().slice(0, 40) || "新会话",
+        workspaceId: body.workspaceId,
+        modelId: body.modelId ?? models.defaultId()
+      });
+      sessionId = session.id;
+    }
+
+    const task = store.createTask({
+      sessionId,
+      workspaceId: body.workspaceId,
+      modelId: body.modelId ?? models.defaultId(),
+      prompt: body.prompt,
+      budget: clampBudget(settings.budget, body.options)
+    });
+    await store.save();
+    await store.appendEvent(task.id, "task.queued", { prompt: task.prompt });
+    runner.start(task);
+    return reply.code(201).send(task);
+  });
+
+  app.get("/api/v1/tasks/:id", async (request): Promise<TaskDetail> =>
+    detailOf(requireTask(param(request, "id")))
+  );
+
+  app.get("/api/v1/tasks/:id/log", async (request) => {
+    const task = requireTask(param(request, "id"));
+    return { events: store.readEvents(task.id) };
+  });
+
+  app.post("/api/v1/tasks/:id/cancel", async (request) => {
+    const task = requireTask(param(request, "id"));
+    const cancelled = runner.cancel(task.id);
+    if (!cancelled && ACTIVE_STATES.has(task.state)) {
+      // The task is not running in this process any more; close it explicitly.
+      await store.updateTask(task.id, { state: "cancelled", finishedAt: Date.now() });
+      await store.appendEvent(task.id, "task.finished", {
+        status: "cancelled",
+        answer: "",
+        stopReason: "Stopped: the task was cancelled.",
+        usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 },
+        steps: 0,
+        toolCalls: 0,
+        modelRequests: 0,
+        durationMs: 0
+      });
+    }
+    return { cancelled: true, state: store.getTask(task.id)?.state ?? task.state };
+  });
+
+  app.post("/api/v1/tasks/:id/approvals", async (request) => {
+    const task = requireTask(param(request, "id"));
+    const body = parseBody(approvalSchema, request.body);
+    if (!runner.respondApproval(task.id, body.approvalId, body.value)) {
+      throw new HarnessError("not_found", "The approval request is no longer pending.");
+    }
+    return { ok: true };
+  });
+
+  app.post("/api/v1/tasks/:id/changes", async (request) => {
+    const task = requireTask(param(request, "id"));
+    const body = parseBody(changeSchema, request.body);
+    const workspace = await requireWorkspace(task.workspaceId);
+    const change = await resolveChange(
+      store,
+      store.getTask(task.id) ?? task,
+      workspace,
+      body.changeId,
+      body.action,
+      (event) => hub.publish(event)
+    );
+    return change;
+  });
+
+  app.get("/api/v1/tasks/:id/events", async (request, reply) => {
+    const task = requireTask(param(request, "id"));
+    const raw = queryValue(request, "after_seq") ?? request.headers["last-event-id"];
+    const afterSeq = Number(Array.isArray(raw) ? raw[0] : raw);
+    reply.hijack();
+    streamEvents(task, Number.isFinite(afterSeq) && afterSeq > 0 ? afterSeq : 0, reply);
+    return reply;
+  });
+
+  function streamEvents(task: TaskInfo, afterSeq: number, reply: FastifyReply): void {
+    const res = reply.raw;
+    res.writeHead(200, {
+      "content-type": "text/event-stream; charset=utf-8",
+      "cache-control": "no-cache, no-transform",
+      connection: "keep-alive",
+      "x-accel-buffering": "no"
+    });
+
+    let lastSent = afterSeq;
+    let closed = false;
+    let replaying = true;
+    const buffered: TaskEvent[] = [];
+
+    const send = (event: TaskEvent): boolean => {
+      if (closed || event.seq <= lastSent) return false;
+      lastSent = event.seq;
+      res.write(`id: ${event.seq}\nevent: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
+      return event.type === "task.finished";
+    };
+
+    const close = (): void => {
+      if (closed) return;
+      closed = true;
+      clearInterval(heartbeat);
+      unsubscribe();
+      res.end();
+    };
+
+    const unsubscribe = hub.subscribe(task.id, (event) => {
+      if (replaying) {
+        buffered.push(event);
+        return;
+      }
+      if (send(event)) close();
+    });
+
+    const heartbeat = setInterval(() => {
+      if (!closed) res.write(": ping\n\n");
+    }, HEARTBEAT_MS);
+
+    let finished = false;
+    for (const event of store.readEvents(task.id, afterSeq)) {
+      if (send(event)) finished = true;
+    }
+    replaying = false;
+    for (const event of buffered) {
+      if (send(event)) finished = true;
+    }
+    if (finished || !ACTIVE_STATES.has(task.state)) close();
+
+    res.on("close", close);
+  }
+
+  /* Models */
+
+  app.get("/api/v1/models", async () => ({ models: await models.list() }));
+
+  app.post("/api/v1/models", async (request, reply) => {
+    const body = parseBody(upsertModelSchema, request.body);
+    const model = await models.create(body);
+    return reply.code(201).send(model);
+  });
+
+  app.put("/api/v1/models/:id", async (request) => {
+    const body = parseBody(upsertModelSchema, request.body);
+    return models.update(param(request, "id"), body);
+  });
+
+  app.delete("/api/v1/models/:id", async (request, reply) => {
+    await models.remove(param(request, "id"));
+    return reply.code(204).send();
+  });
+
+  app.post("/api/v1/models/:id/test", async (request) => models.test(param(request, "id")));
+
+  /* Static frontend */
+
+  const webDist = settings.webDist;
+  const staticEnabled =
+    webDist !== null &&
+    (await fs.stat(path.join(webDist, "index.html")).catch(() => null)) !== null;
+
+  if (staticEnabled && webDist) {
+    // Wildcard serving keeps rebuilt assets available without restarting the API.
+    await app.register(fastifyStatic, { root: webDist, prefix: "/" });
+  }
+
+  app.setNotFoundHandler((request, reply) => {
+    if (staticEnabled && !request.url.startsWith("/api/") && request.method === "GET") {
+      return reply.sendFile("index.html");
+    }
+    return reply
+      .code(404)
+      .send(
+        errorBody("not_found", `Route ${request.method} ${request.url} not found.`, request.id)
+      );
+  });
+
+  return app;
+}

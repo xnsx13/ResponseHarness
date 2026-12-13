@@ -1,0 +1,24 @@
+{
+  "name": "@response-harness/desktop",
+  "version": "0.2.0",
+  "private": true,
+  "description": "Response Harness desktop shell (Electron) that embeds the API and the web workbench.",
+  "author": "Response Harness",
+  "type": "module",
+  "main": "dist/main.cjs",
+  "scripts": {
+    "bundle": "node build.mjs",
+    "start": "electron .",
+    "portable": "node build.mjs && node pack.mjs",
+    "dist": "node build.mjs && electron-builder --win --x64"
+  },
+  "devDependencies": {
+    "@response-harness/api": "workspace:*",
+    "@response-harness/core": "workspace:*",
+    "@types/node": "^22.13.4",
+    "electron": "43.3.0",
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.7.3"
+  }
+}
