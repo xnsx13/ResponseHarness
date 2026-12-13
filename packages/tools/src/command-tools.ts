@@ -12,6 +12,7 @@ import {
   statOrNotFound,
   type WorkspaceToolLimits
 } from "./files.js";
+import { sanitizedEnv } from "./env.js";
 
 const commandSchema = z
   .object({
@@ -79,15 +80,12 @@ function resolveShell(shellPath?: string): { file: string; wrap: (command: strin
   };
 }
 
-/** Strips Harness and model credentials so commands cannot read them from the environment. */
-function sanitizedEnv(): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = {};
-  for (const [key, value] of Object.entries(process.env)) {
-    if (value === undefined) continue;
-    if (key.startsWith("HARNESS_") || key.startsWith("MODEL_")) continue;
-    env[key] = value;
-  }
-  return env;
+/**
+ * Only allowlisted variables reach the command. The allowlist intentionally
+ * excludes HARNESS_*, MODEL_*, proxy URLs and every credential-style name.
+ */
+function commandEnvironment(): NodeJS.ProcessEnv {
+  return sanitizedEnv();
 }
 
 interface RunOutcome {
@@ -115,7 +113,7 @@ function runShell(
         timeout: timeoutMs,
         maxBuffer: MAX_BUFFER_BYTES,
         windowsHide: true,
-        env: sanitizedEnv(),
+        env: commandEnvironment(),
         signal
       },
       (error, stdout, stderr) => {

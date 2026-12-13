@@ -8,7 +8,7 @@ import {
   DEFAULT_WORKSPACE_TOOL_LIMITS,
   formatBytes,
   isBinary,
-  isSecretFile,
+  isSecretPath,
   listDirectory,
   readTextFile,
   realWorkspaceRoot,
@@ -159,7 +159,7 @@ export function createWorkspaceTools(
               await walk(childAbsolute, childRelative, depth + 1);
               continue;
             }
-            if (!entry.isFile() || isSecretFile(entry.name)) continue;
+            if (!entry.isFile() || isSecretPath(childRelative)) continue;
             if (scanned >= limits.maxSearchFiles) {
               scanLimitHit = true;
               return;

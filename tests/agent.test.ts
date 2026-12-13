@@ -4,6 +4,7 @@ import {
   DEFAULT_SYSTEM_PROMPT,
   HarnessError,
   ToolRegistry,
+  type ApprovalRequest,
   type ModelProvider
 } from "@response-harness/core";
 import {
@@ -78,6 +79,65 @@ describe("Agent", () => {
       ok: true,
       output: 'echo:{"value":1}'
     });
+  });
+
+  it("requires approval for every L2 command even after allow_always", async () => {
+    const provider = scriptedProvider([
+      assistantToolCalls([toolCall("call-1", "run_command", { command: "echo one" })]),
+      assistantToolCalls([toolCall("call-2", "run_command", { command: "echo two" })]),
+      assistantText("Done.")
+    ]);
+    const execute = vi.fn(async () => ok("ran"));
+    const tools = registryWith(
+      stubTool("run_command", execute, { riskLevel: "L2", idempotent: false })
+    );
+    const approve = vi.fn(async (_request: ApprovalRequest) => ({
+      value: "allow_always" as const
+    }));
+    const onAutoApprove = vi.fn();
+
+    const result = await new Agent({ provider, tools }).run("run two commands", {
+      toolPolicy: "ask",
+      approve,
+      onAutoApprove,
+      autoApprovedTools: ["run_command"]
+    });
+
+    expect(result.status).toBe("completed");
+    expect(execute).toHaveBeenCalledTimes(2);
+    expect(approve).toHaveBeenCalledTimes(2);
+    expect(approve.mock.calls[0]?.[0].argsPreview).toContain("echo one");
+    expect(approve.mock.calls[1]?.[0].argsPreview).toContain("echo two");
+    expect(onAutoApprove).not.toHaveBeenCalled();
+  });
+
+  it("redacts credentials from persisted tool previews and output summaries", async () => {
+    const token = "sk-abcdefgh12345678";
+    const githubToken = "ghp_abcdefghijklmnopqrstuvwxyz1234";
+    const provider = scriptedProvider([
+      assistantToolCalls([
+        toolCall("call-1", "echo", { apiKey: token, authorization: `Bearer ${githubToken}` })
+      ]),
+      assistantText("Done.")
+    ]);
+    const tools = registryWith(
+      stubTool("echo", async () =>
+        ok(`used ${token} and ${githubToken} and remember the token count is 42`)
+      )
+    );
+
+    const result = await new Agent({ provider, tools }).run("do it");
+
+    const record = result.toolCallRecords[0];
+    expect(record?.argsPreview).not.toContain(token);
+    expect(record?.argsPreview).not.toContain(githubToken);
+    expect(record?.argsPreview).toContain("[redacted");
+    expect(record?.outputSummary).not.toContain(token);
+    expect(record?.outputSummary).not.toContain(githubToken);
+    expect(record?.outputSummary).toContain("the token count is 42");
+
+    const toolMessage = provider.calls[1]?.messages.find((message) => message.role === "tool");
+    expect(toolMessage?.content).toContain(token);
   });
 
   it("returns a controlled error for an unknown tool and lets the model recover", async () => {

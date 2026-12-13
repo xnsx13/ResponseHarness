@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { HarnessError, type ErrorCode } from "@response-harness/core";
+import { HarnessError, redactSecrets, type ErrorCode } from "@response-harness/core";
 import type {
   FinishReason,
   ModelProvider,
@@ -99,16 +99,7 @@ const streamChunkSchema = z
   })
   .passthrough();
 
-const SECRET_PATTERNS = [
-  /\bsk-[A-Za-z0-9_-]{8,}/g,
-  /\bBearer\s+[A-Za-z0-9._-]{8,}/gi,
-  /\b[A-Za-z0-9_-]*(?:api[_-]?key|token|secret)[A-Za-z0-9_-]*\s*[:=]\s*["']?[^\s"',]{8,}/gi
-];
-
-/** Removes credential-looking substrings before anything reaches logs or error details. */
-export function redactSecrets(text: string): string {
-  return SECRET_PATTERNS.reduce((current, pattern) => current.replace(pattern, "[redacted]"), text);
-}
+export { redactSecrets } from "@response-harness/core";
 
 function classifyStatus(status: number): { code: ErrorCode; retryable: boolean; message: string } {
   if (status === 401 || status === 403) {

@@ -121,21 +121,31 @@ describe("run_command", () => {
     expect(result.output).toContain("truncated");
   });
 
-  it("does not leak harness or model environment variables", async () => {
+  it("only inherits allowlisted environment variables", async () => {
     process.env.HARNESS_TEST_TOKEN = "leak-me";
     process.env.MODEL_TEST_TOKEN = "leak-me-too";
+    process.env.OPENAI_API_KEY = "sk-sentinel-should-not-leak";
+    process.env.GITHUB_TOKEN = "ghp_sentinel_should_not_leak";
+    process.env.AWS_SECRET_ACCESS_KEY = "aws-sentinel-should-not-leak";
+    process.env.PHASE3_SENTINEL_SECRET = "sentinel-should-not-leak";
     try {
       const command = isWindows
-        ? "Write-Output ('A=' + $env:HARNESS_TEST_TOKEN + ' B=' + $env:MODEL_TEST_TOKEN)"
-        : 'echo "A=$HARNESS_TEST_TOKEN B=$MODEL_TEST_TOKEN"';
+        ? "Write-Output ('A=' + $env:HARNESS_TEST_TOKEN + ' B=' + $env:MODEL_TEST_TOKEN + ' C=' + $env:OPENAI_API_KEY + ' D=' + $env:GITHUB_TOKEN + ' E=' + $env:AWS_SECRET_ACCESS_KEY + ' F=' + $env:PHASE3_SENTINEL_SECRET + ' PATH=' + [bool]$env:PATH)"
+        : 'echo "A=$HARNESS_TEST_TOKEN B=$MODEL_TEST_TOKEN C=$OPENAI_API_KEY D=$GITHUB_TOKEN E=$AWS_SECRET_ACCESS_KEY F=$PHASE3_SENTINEL_SECRET PATH=$([ -n "$PATH" ] && echo yes)"';
 
       const result = await run(tools, { command });
 
-      expect(result.output).toContain("A= B=");
+      expect(result.output).toContain("A= B= C= D= E= F=");
+      expect(result.output).toContain(isWindows ? "PATH=True" : "PATH=yes");
       expect(result.output).not.toContain("leak-me");
+      expect(result.output).not.toContain("sentinel");
     } finally {
       delete process.env.HARNESS_TEST_TOKEN;
       delete process.env.MODEL_TEST_TOKEN;
+      delete process.env.OPENAI_API_KEY;
+      delete process.env.GITHUB_TOKEN;
+      delete process.env.AWS_SECRET_ACCESS_KEY;
+      delete process.env.PHASE3_SENTINEL_SECRET;
     }
   });
 

@@ -28,18 +28,74 @@ export const DEFAULT_WORKSPACE_TOOL_LIMITS: WorkspaceToolLimits = {
 
 const SECRET_FILE_NAMES = [
   /^\.env(\..+)?$/i,
+  /^\.envrc$/i,
   /^\.npmrc$/i,
   /^\.netrc$/i,
-  /^id_rsa$/i,
-  /^id_ed25519$/i
+  /^\.pgpass$/i,
+  /^\.pypirc$/i,
+  /^\.htpasswd$/i,
+  /^\.my\.cnf$/i,
+  /^\.git-credentials$/i,
+  /^id_(rsa|dsa|ecdsa|ed25519)$/i,
+  /^credentials(\.(json|ya?ml|toml|ini|txt))?$/i,
+  /^secrets?(\.(json|ya?ml|toml|ini|txt|env))?$/i
 ];
-const SECRET_FILE_EXTENSIONS = new Set([".pem", ".key", ".p12", ".pfx", ".keystore"]);
+const SECRET_FILE_EXTENSIONS = new Set([
+  ".pem",
+  ".key",
+  ".p12",
+  ".pfx",
+  ".keystore",
+  ".jks",
+  ".kdbx",
+  ".kdb",
+  ".ppk",
+  ".ovpn"
+]);
+const SECRET_DIRECTORIES = new Set([
+  ".ssh",
+  ".aws",
+  ".gnupg",
+  ".kube",
+  ".azure",
+  ".password-store"
+]);
+const SECRET_CONFIG_DIRECTORIES = new Set(["gh", "gcloud"]);
 const WINDOWS_RESERVED_NAMES = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i;
 const BINARY_SNIFF_BYTES = 8_000;
 
 export function isSecretFile(fileName: string): boolean {
   if (SECRET_FILE_NAMES.some((pattern) => pattern.test(fileName))) return true;
   return SECRET_FILE_EXTENSIONS.has(path.extname(fileName).toLowerCase());
+}
+
+/**
+ * Path-level credential check. Directories that conventionally hold keys or
+ * cloud credentials are blocked as a whole, so renaming a file inside them
+ * does not bypass the rule.
+ */
+export function isSecretPath(relativePath: string): boolean {
+  const segments = relativePath
+    .split(/[\\/]+/)
+    .filter((segment) => segment !== "")
+    .map((segment) => segment.toLowerCase());
+  if (segments.length === 0) return false;
+
+  if (segments.some((segment) => SECRET_DIRECTORIES.has(segment))) return true;
+  if (
+    segments.some((segment) => segment === ".docker") &&
+    segments[segments.length - 1] === "config.json"
+  ) {
+    return true;
+  }
+
+  for (let index = 0; index < segments.length - 1; index += 1) {
+    if (segments[index] === ".config" && SECRET_CONFIG_DIRECTORIES.has(segments[index + 1] ?? "")) {
+      return true;
+    }
+  }
+
+  return isSecretFile(segments[segments.length - 1] ?? "");
 }
 
 export function isBinary(buffer: Buffer): boolean {
@@ -156,8 +212,7 @@ export async function resolveInsideWorkspace(
 }
 
 export function assertNotSecret(relative: string): void {
-  const name = relative.split("/").pop() ?? relative;
-  if (isSecretFile(name)) {
+  if (isSecretPath(relative)) {
     throw new HarnessError(
       "secret_file_blocked",
       "Files that commonly hold credentials cannot be read or written."
