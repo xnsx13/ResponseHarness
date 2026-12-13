@@ -9,8 +9,8 @@
   "scripts": {
     "bundle": "node build.mjs",
     "start": "electron .",
-    "portable": "node build.mjs && node pack.mjs",
-    "dist": "node build.mjs && electron-builder --win --x64"
+    "portable": "node build.mjs && node node_modules/electron/install.js && node pack.mjs",
+    "dist": "node build.mjs && node node_modules/electron/install.js && electron-builder --win --x64"
   },
   "devDependencies": {
     "@response-harness/api": "workspace:*",
