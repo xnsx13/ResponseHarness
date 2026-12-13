@@ -51,7 +51,7 @@ export const changeSchema = z
 export const upsertModelSchema = z
   .object({
     label: z.string().min(1).max(100),
-    kind: z.enum(["openai-compatible", "mock"]).optional(),
+    kind: z.enum(["openai-compatible", "deepseek", "mock"]).optional(),
     baseUrl: z.string().max(500).optional(),
     model: z.string().min(1).max(200),
     apiKey: z.string().max(500).optional(),

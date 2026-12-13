@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Documentation
+    url: https://github.com/xnsx13/ResponseHarness/blob/main/docs/TROUBLESHOOTING.md
+    about: Installation, configuration and common errors
+  - name: Security report
+    url: https://github.com/xnsx13/ResponseHarness/security/advisories/new
+    about: Report vulnerabilities privately, not in a public issue

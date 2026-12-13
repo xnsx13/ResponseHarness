@@ -533,6 +533,11 @@ textarea {
   color: var(--text-0);
 }
 
+.banner-warn {
+  background: var(--warn-soft);
+  color: var(--text-0);
+}
+
 .banner .button {
   margin-left: auto;
 }
@@ -656,6 +661,30 @@ textarea {
 .welcome p {
   max-width: 520px;
   margin: 0;
+}
+
+.welcome-setup {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  max-width: 520px;
+}
+
+.welcome-note {
+  color: var(--text-2);
+  font-size: 12px;
+}
+
+.link-button {
+  margin-left: 4px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
 }
 
 .suggestions {
@@ -1280,6 +1309,18 @@ textarea {
 .settings > * {
   max-width: none;
   margin: 0;
+}
+
+.settings .banner {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.onboarding-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
 }
 
 .settings-card {

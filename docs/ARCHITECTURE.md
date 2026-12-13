@@ -6,7 +6,7 @@
 - **Task Runner**（`apps/api/src/runner.ts`）：在后台运行任务；把 Agent 的每一步事件写入事件日志并广播给订阅者；维护待审批请求与取消信号；启动时把上次进程遗留的未完成任务收尾为已取消。
 - **Store**（`apps/api/src/store.ts`）：`store.json` 保存会话、任务元数据、模型配置与设置；`events/<taskId>.jsonl` 追加保存任务事件（每任务递增 `seq`）。
 - **Agent**（`packages/core`）：拥有模型/工具循环与全部预算；通过 `ToolRegistry` 暴露工具；通过 `emit` 回调把可观察事件交给调用方。
-- **Provider**（`packages/provider`）：OpenAI 兼容 Chat Completions；`complete()` 非流式、`stream()` 解析 SSE；`ScriptedProvider` 是离线开发用的固定脚本回放。
+- **Provider**（`packages/provider`）：OpenAI 兼容 Chat Completions；`complete()` 非流式、`stream()` 解析 SSE；`DeepSeekProvider` 复用同一协议并补齐官方默认地址/模型；`ScriptedProvider` 是离线开发用的固定脚本回放。
 - **Tool Registry**（`packages/core`）：工具描述、JSON Schema、权限级别、幂等标记、超时；输入一律先经 Zod 校验。
 - **Workspace Tools**（`packages/tools`）：文件系统操作限制在选定工作区内；`git-tools` 提供只读 Git 状态与 Diff；`command-tools` 提供受审批、超时与输出上限约束的 `run_command`（可用 `HARNESS_ALLOW_COMMANDS=false` 关闭）。
 - **Workbench**（`apps/web`）：React + Monaco 前端；订阅任务事件流，按事件折叠出任务视图。
@@ -47,6 +47,7 @@
 - 事件是任务状态的唯一事实来源；`TaskDetail` 由事件折叠得到，所以重连与刷新看到同一结果。
 - 每任务的事件追加串行化，`seq` 单调递增；崩溃后残留的半行 JSON 会被忽略。
 - 启动时 `recoverInterrupted()` 把 `queued/running/waiting_approval` 的任务收尾为 `cancelled`，避免永远「运行中」。
+- `store.json` / `keys.json` / 桌面 `desktop.json` 损坏时先备份为 `*.corrupt-<时间戳>` 再以空数据启动；`store.json` 无法备份时阻止写入；错误的事件日志行会被忽略。
 - 单实例假设：一个数据目录只应由一个进程写入。
 
 ## Deliberate V0.2 exclusions

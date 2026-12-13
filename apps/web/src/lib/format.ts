@@ -54,6 +54,36 @@ export function uiStatusFor(state: TaskState): UiStatus {
   }
 }
 
+/** Maps machine-readable task errors to actionable Chinese text. */
+export function describeErrorHint(code: string, message: string): string {
+  switch (code) {
+    case "provider_auth":
+      return "模型认证失败：请在设置中检查 API Key 与模型权限。";
+    case "provider_network":
+      return "无法连接模型服务：请检查 Base URL、网络或代理设置。";
+    case "provider_timeout":
+      return "模型服务响应超时：请检查网络或增大超时时间。";
+    case "provider_rate_limited":
+      return "模型服务限流（HTTP 429）：请稍后重试。";
+    case "provider_bad_request":
+      return "模型服务拒绝了请求：请检查模型名与参数。";
+    case "provider_invalid_response":
+      return "模型响应格式无法解析：请确认接口兼容 OpenAI Chat Completions。";
+    case "provider_unconfigured":
+      return message || "尚未配置可用的模型。";
+    case "budget_exceeded":
+      return "已达到本次任务的运行预算上限。";
+    case "task_timeout":
+      return "任务运行超时，已被停止。";
+    case "tool_timeout":
+      return "工具执行超时。";
+    case "internal":
+      return "内部错误，请重试或在设置中查看数据目录。";
+    default:
+      return message;
+  }
+}
+
 export const UI_STATUS_LABELS: Record<UiStatus, string> = {
   running: "运行中",
   ready: "就绪",

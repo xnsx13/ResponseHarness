@@ -24,7 +24,8 @@ function Get-HarnessBaseUrl {
         try {
             if (Test-Path -LiteralPath $file) {
                 $info = Get-Content -LiteralPath $file -Raw -Encoding UTF8 | ConvertFrom-Json
-                if ($info.url) { return ([string]$info.url).TrimEnd('/') }
+                $alive = -not $info.pid -or (Get-Process -Id ([int]$info.pid) -ErrorAction SilentlyContinue)
+                if ($info.url -and $alive) { return ([string]$info.url).TrimEnd('/') }
             }
         } catch {
             # Ignore unreadable discovery files.

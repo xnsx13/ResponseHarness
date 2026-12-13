@@ -41,6 +41,8 @@ export interface RuntimeSettingsInfo {
   commandsEnabled: boolean;
   dataDir: string;
   keyStorage: string;
+  /** Set when a damaged store file was quarantined at startup. */
+  storeNotice: string | null;
 }
 
 export interface DirectoryListing {
@@ -49,7 +51,19 @@ export interface DirectoryListing {
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(path, init);
+  let response: Response;
+  try {
+    response = await fetch(path, {
+      ...init,
+      signal: init?.signal ?? AbortSignal.timeout(120_000)
+    });
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "TimeoutError") {
+      throw new ApiError("client_timeout", "请求超时：本机服务长时间没有响应。");
+    }
+    throw new ApiError("network_error", "无法连接本机服务：请确认应用仍在运行。");
+  }
+
   const text = await response.text();
   let data: unknown = null;
   if (text) {
@@ -68,6 +82,9 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       body?.error?.requestId,
       response.status
     );
+  }
+  if (text && data === null) {
+    throw new ApiError("invalid_response", "服务返回了无法解析的响应。");
   }
   return data as T;
 }

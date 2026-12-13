@@ -1,5 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
+import { HarnessError } from "@response-harness/core";
 
 export interface KeyCodec {
   encrypt(plainText: string): string;
@@ -29,17 +30,50 @@ const ENCRYPTED_PREFIX = "enc:";
  */
 export function createFileKeyStore(filePath: string, codec?: KeyCodec): KeyStore {
   let cache: KeyFile | null = null;
+  let writeBlocked = false;
+
+  const quarantine = async (reason: string): Promise<void> => {
+    const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+    const backup = `${filePath}.corrupt-${stamp}`;
+    try {
+      await fs.rename(filePath, backup);
+      console.warn(
+        `[harness] keys.json ${reason}，已备份为 ${path.basename(backup)} 并重置密钥存储。`
+      );
+    } catch (error) {
+      console.warn(`[harness] keys.json ${reason}，备份失败，本次以空密钥存储启动。`, error);
+    }
+  };
 
   const load = async (): Promise<KeyFile> => {
     if (cache) return cache;
+    let raw: string;
     try {
-      const raw = await fs.readFile(filePath, "utf8");
+      raw = await fs.readFile(filePath, "utf8");
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== "ENOENT") {
+        // Leave an unreadable file untouched and block writes: a transient I/O
+        // or permission problem must not destroy stored keys.
+        writeBlocked = true;
+        console.warn(
+          `[harness] keys.json 无法读取（${code ?? "unknown"}），已阻止写入以保护原文件。`
+        );
+      }
+      cache = { version: 1, keys: {} };
+      return cache;
+    }
+
+    try {
       const parsed = JSON.parse(raw) as KeyFile;
-      cache =
-        parsed && typeof parsed.keys === "object" && parsed.keys !== null
-          ? { version: 1, keys: parsed.keys }
-          : { version: 1, keys: {} };
+      if (parsed && typeof parsed.keys === "object" && parsed.keys !== null) {
+        cache = { version: 1, keys: parsed.keys };
+      } else {
+        await quarantine("结构无效");
+        cache = { version: 1, keys: {} };
+      }
     } catch {
+      await quarantine("不是有效的 JSON");
       cache = { version: 1, keys: {} };
     }
     return cache;
@@ -69,6 +103,12 @@ export function createFileKeyStore(filePath: string, codec?: KeyCodec): KeyStore
       return stored.startsWith(PLAIN_PREFIX) ? stored.slice(PLAIN_PREFIX.length) : null;
     },
     async set(modelId, apiKey) {
+      if (writeBlocked) {
+        throw new HarnessError(
+          "internal",
+          "keys.json 当前不可读，已阻止写入以保护原文件。请关闭占用程序后重试。"
+        );
+      }
       const data = await load();
       data.keys[modelId] = codec
         ? `${ENCRYPTED_PREFIX}${codec.encrypt(apiKey)}`
@@ -76,6 +116,12 @@ export function createFileKeyStore(filePath: string, codec?: KeyCodec): KeyStore
       await persist(data);
     },
     async delete(modelId) {
+      if (writeBlocked) {
+        throw new HarnessError(
+          "internal",
+          "keys.json 当前不可读，已阻止写入以保护原文件。请关闭占用程序后重试。"
+        );
+      }
       const data = await load();
       if (data.keys[modelId] === undefined) return;
       delete data.keys[modelId];

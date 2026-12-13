@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { TaskDetail } from "@response-harness/core";
 import {
   TASK_STATE_LABELS,
+  describeErrorHint,
   formatClock,
   formatDuration,
   isActiveState,
@@ -59,7 +60,8 @@ export function TaskItem({ task }: { task: TaskDetail }) {
         {task.stopReason ? <p className="notice notice-warn">{task.stopReason}</p> : null}
         {task.error ? (
           <p className="notice notice-error">
-            <strong>{task.error.code}</strong> {task.error.message}
+            <strong>{task.error.code}</strong>{" "}
+            {describeErrorHint(task.error.code, task.error.message)}
           </p>
         ) : null}
 

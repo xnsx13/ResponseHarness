@@ -4,6 +4,33 @@ An independently implemented AI coding harness. V0.2 是**本机可信开发**�
 
 > 本项目不是公共服务：没有认证、租户隔离与沙箱。不要把它暴露到公网。
 
+## 文档
+
+- [Windows 安装与卸载](docs/WINDOWS_INSTALL.md)
+- [用户指南](docs/USER_GUIDE.md)
+- [配置与数据目录](docs/CONFIGURATION.md)
+- [常见问题排查](docs/TROUBLESHOOTING.md)
+- [开发者贡献指南](CONTRIBUTING.md) · [架构说明](docs/ARCHITECTURE.md) · [安全策略](SECURITY.md)
+- [依赖许可证汇总](docs/DEPENDENCIES.md) · [Roadmap](docs/ROADMAP.md)
+
+## 功能状态
+
+已实现并在 Windows 上验证：
+
+- 桌面安装包、免安装版、首次启动、健康检查与静默卸载（GitHub Actions）
+- 多模型配置、连接测试、本机密钥存储（桌面版系统密钥链加密）
+- DeepSeek 专用适配与任意 OpenAI 兼容接口、内置 Mock
+- 流式任务、事件重放、审批、变更接受/回滚、文件浏览编辑、只读 Git
+- 工作区路径约束、凭据文件屏蔽、命令审批、预算与超时
+
+暂未实现（详见 [Roadmap](docs/ROADMAP.md)）：
+
+- 多用户认证、租户隔离、公共沙箱与资源配额
+- Git 写操作（提交、分支、冲突处理）
+- 结构化测试运行器、项目分析器、补丁式编辑预览
+- 自动更新、代码签名、公开 Release 分发
+- 真实 DeepSeek / OpenAI 密钥的端到端验证（当前环境无可用密钥）
+
 ## V0.2 能力
 
 - **模型**：任意 OpenAI 兼容接口（DeepSeek、OpenAI、Ollama、vLLM…）与内置 Mock；界面内可增删改多个模型配置、测试连接，密钥只存本机（桌面版用系统密钥链加密）
@@ -17,13 +44,24 @@ An independently implemented AI coding harness. V0.2 是**本机可信开发**�
 - **桌面应用**：Electron 主进程内嵌 API 与前端，密钥使用系统级加密，菜单可切换工作区根目录
 - **PowerShell 接入**：附带 `tools/powershell` 模块，外部 Agent 与脚本可创建任务、轮询进度、审批、回滚变更（桌面版自动发现端口）
 
-## 环境要求
+## Windows 桌面版（推荐）
+
+项目当前没有正式 Release。可从 GitHub Actions 下载构建产物，或在本地构建：
+
+1. 安装包：`Response Harness Setup 0.2.0.exe`；免安装版：`Response Harness 0.2.0.exe`。
+2. 双击安装（当前用户安装，默认 `%LOCALAPPDATA%\Programs\Response Harness`）。安装包未签名，SmartScreen 可能要求确认来源。
+3. 首次启动后，在「设置 → 模型服务」添加模型并测试连接，然后选择工作区开始任务。
+4. 用户数据位于 `%APPDATA%\Response Harness`；卸载默认保留该目录。
+
+获取方式、SmartScreen、静默安装/卸载与验证步骤见 [Windows 安装说明](docs/WINDOWS_INSTALL.md)。日常使用见 [用户指南](docs/USER_GUIDE.md)。
+
+## 源码环境要求
 
 - Node.js 22+（开发）
 - pnpm 10+
 - 一个 OpenAI 兼容模型接口与密钥 —— 或内置 Mock（离线开发）
 
-## 快速开始
+## 源码运行
 
 ```bash
 corepack enable
@@ -58,13 +96,17 @@ mkdir -p workspaces/demo && printf 'export const hello = () => "hello";\n' > wor
 | Ollama   | `http://127.0.0.1:11434/v1`     | `llama3.1`      |
 | 其他兼容 | 服务商文档给出的 `/v1` 兼容地址 | 服务商模型名    |
 
-密钥只保存在本机：普通运行时存于 `data/keys.json`（仅当前用户可读，未加密）；桌面应用使用 macOS/Windows 的系统密钥加密。接口永远不会返回密钥，密钥也不会进入模型上下文。
+DeepSeek 使用内置的专用适配：选择 DeepSeek 预设会填入官方地址与 `deepseek-chat`，Base URL 留空时保存也会使用官方地址；也可以填写兼容代理地址。`deepseek-reasoner` 不支持工具调用，不适合需要读写文件的 Agent 任务。任意 OpenAI Chat Completions 兼容服务都可以手动添加。
+
+保存后可点「测试连接」。认证失败、余额不足（402）、地址错误（404）、限流、超时与网络错误会显示对应的处理建议。编辑模型时可以勾选「清除已保存的密钥」，留空则保持原密钥不变。
+
+密钥只保存在本机：普通运行时存于 `data/keys.json`（仅当前用户可读，未加密）；桌面应用使用系统密钥链（Electron `safeStorage`）加密。接口永远不会返回密钥，密钥也不会进入模型上下文、事件日志或错误详情。
 
 ## 桌面应用
 
 ```bash
 pnpm desktop:portable   # 构建前端 + 免安装版（apps/desktop/release-portable/，含 zip）
-pnpm desktop:dist       # 构建前端 + 安装包（NSIS，需要 PATH 中有 npm）
+pnpm desktop:dist       # 构建前端 + 安装包（NSIS；首次构建会下载 Electron 与 NSIS 工具）
 pnpm desktop:start      # 开发模式直接启动 Electron（需先 pnpm build）
 ```
 
@@ -72,7 +114,9 @@ pnpm desktop:start      # 开发模式直接启动 Electron（需先 pnpm build�
 - 安装包：`apps/desktop/release*/` 下的 `Response Harness Setup 0.2.0.exe`
 - 主进程内嵌 API，只监听 `127.0.0.1` 的随机端口；数据目录为系统用户目录（`%APPDATA%\Response Harness`）
 - 「文件 → 选择工作区根目录…」可把工作区切换到任意本机文件夹
-- 密钥存储使用 Electron `safeStorage`（系统密钥链）
+- 密钥存储使用 Electron `safeStorage`（系统密钥链）；系统加密不可用时退回仅当前用户可读的文件
+- 正常退出时关闭内嵌 API 并删除 `server.json`；`store.json` / `keys.json` / `desktop.json` 损坏时会自动备份为 `*.corrupt-<时间戳>` 后恢复启动
+- 没有遥测、崩溃上报或自动数据上传
 
 ## PowerShell 接入
 
@@ -163,13 +207,13 @@ SSE 事件类型：`task.queued`、`task.started`、`task.state`、`message.delt
 
 | 变量                    | 默认值               | 说明                                                 |
 | ----------------------- | -------------------- | ---------------------------------------------------- |
-| `HARNESS_PROVIDER`      | `openai`             | `openai` 或 `mock`（仅影响首次运行时创建的默认模型） |
-| `MODEL_BASE_URL`        | 空                   | OpenAI 兼容服务地址                                  |
+| `HARNESS_PROVIDER`      | `openai`             | `openai`、`deepseek` 或 `mock`（仅影响首次运行时创建的默认模型） |
+| `MODEL_BASE_URL`        | 空；DeepSeek 为官方地址 | OpenAI 兼容服务地址                               |
 | `MODEL_API_KEY`         | 空                   | 默认模型的密钥（之后可在界面管理）                   |
-| `MODEL_NAME`            | 空                   | 默认模型名                                           |
+| `MODEL_NAME`            | 空；DeepSeek 为 `deepseek-chat` | 默认模型名                               |
 | `MODEL_TEMPERATURE`     | `0.2`                | 采样温度                                             |
 | `REQUEST_TIMEOUT_MS`    | `60000`              | 单次模型请求超时                                     |
-| `HOST` / `PORT`         | `127.0.0.1` / `3210` | API 监听地址                                         |
+| `HOST` / `PORT`         | `127.0.0.1` / `3210` | 源码运行的 API 监听地址；桌面版固定本地随机端口      |
 | `WORKSPACE_ROOT`        | `./workspaces`       | 工作区根目录                                         |
 | `HARNESS_DATA_DIR`      | `./data`             | 会话/任务/事件/密钥/设置的数据目录                   |
 | `WEB_DIST`              | 空                   | 构建后的前端目录（存在时由 API 同源托管）            |
@@ -241,4 +285,12 @@ pnpm format          # Prettier
 - 只读 Git 集成：不做提交、分支或冲突处理。
 - 命令执行只做审批、超时与输出截断，不是安全沙箱；`allow_always` 后 Agent 可在工作区内执行任意命令。
 - 没有独立的测试运行器；测试通过 `run_command` 由 Agent 自行发起。
-- 真实模型链路未在本机验证（无密钥），Provider 逻辑由注入 `fetch` 的单元测试覆盖。
+- 真实 DeepSeek / OpenAI 调用未在当前环境验证（无可用密钥）；Provider 请求格式、错误分类、超时、取消与 DeepSeek 地址归一化由注入 `fetch` 的单元测试覆盖。Windows 安装、启动、健康检查与卸载已在 GitHub Actions 中验证。
+- 安装包未签名，没有自动更新与公开 Release 分发。
+- 没有内置代理配置界面；模型请求是否经过系统代理取决于运行环境，企业代理环境可能需要 TUN 或本地反向代理。
+
+## 许可证与隐私
+
+项目以 [MIT License](LICENSE) 开源。第三方依赖许可证见 [docs/DEPENDENCIES.md](docs/DEPENDENCIES.md)。
+
+应用没有遥测、崩溃上报或自动更新检查；不会主动把会话、文件或密钥上传到维护者控制的服务器。唯一的模型网络请求发往你自己配置的服务地址。安全报告方式见 [SECURITY.md](SECURITY.md)。

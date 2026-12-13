@@ -14,7 +14,7 @@ import type {
 export interface ModelConfigRecord {
   id: string;
   label: string;
-  kind: "openai-compatible" | "mock";
+  kind: "openai-compatible" | "deepseek" | "mock";
   baseUrl: string;
   model: string;
   temperature: number;
@@ -69,6 +69,8 @@ export class Store {
   private readonly appendChains = new Map<string, Promise<void>>();
   private saveChain: Promise<void> = Promise.resolve();
   private fresh = true;
+  private recoveryNotice: string | null = null;
+  private saveBlocked = false;
 
   constructor(private readonly dataDir: string) {
     this.storeFile = path.join(dataDir, "store.json");
@@ -80,27 +82,77 @@ export class Store {
     return this.fresh;
   }
 
+  /** Human-readable description when a damaged store file was quarantined. */
+  get notice(): string | null {
+    return this.recoveryNotice;
+  }
+
+  /**
+   * Copies a damaged store aside before the empty store overwrites it. If the
+   * backup cannot be made, writes are blocked so the original file survives.
+   */
+  private async preserveDamagedStore(reason: string): Promise<void> {
+    const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+    const backup = `${this.storeFile}.corrupt-${stamp}`;
+    try {
+      await fs.copyFile(this.storeFile, backup);
+      this.recoveryNotice = `store.json ${reason}，已备份为 ${path.basename(backup)} 并重置为空数据。`;
+      console.warn(`[harness] ${this.recoveryNotice}`);
+    } catch (error) {
+      this.fresh = false;
+      this.saveBlocked = true;
+      this.recoveryNotice = `store.json ${reason}，且无法创建备份；已阻止写入以保护原文件。`;
+      console.warn(`[harness] ${this.recoveryNotice}`, error);
+    }
+  }
+
   async init(): Promise<void> {
     await fs.mkdir(this.eventsDir, { recursive: true });
-    try {
-      const raw = await fs.readFile(this.storeFile, "utf8");
-      const parsed = JSON.parse(raw) as StoreData;
-      if (parsed && parsed.version === 1) {
-        this.fresh = false;
-        this.data = {
-          version: 1,
-          sessions: Array.isArray(parsed.sessions) ? parsed.sessions : [],
-          tasks: Array.isArray(parsed.tasks) ? parsed.tasks : [],
-          modelConfigs: Array.isArray(parsed.modelConfigs) ? parsed.modelConfigs : [],
-          settings: {
-            toolPolicy: parsed.settings?.toolPolicy ?? "ask",
-            autoApproved: parsed.settings?.autoApproved ?? {}
-          }
-        };
+
+    let raw: string | null = null;
+    let lastError: unknown;
+    for (let attempt = 0; attempt < 3 && raw === null; attempt += 1) {
+      try {
+        raw = await fs.readFile(this.storeFile, "utf8");
+      } catch (error) {
+        lastError = error;
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code === "ENOENT") return;
+        if (attempt < 2) await new Promise((resolve) => setTimeout(resolve, 150));
       }
-    } catch {
-      // First run: start from an empty store.
     }
+    if (raw === null) {
+      const code = (lastError as NodeJS.ErrnoException | undefined)?.code;
+      await this.preserveDamagedStore(`无法读取（${code ?? "unknown"}）`);
+      return;
+    }
+
+    let parsed: StoreData;
+    try {
+      parsed = JSON.parse(raw) as StoreData;
+    } catch {
+      await this.preserveDamagedStore("不是有效的 JSON");
+      return;
+    }
+    if (!parsed || parsed.version !== 1) {
+      await this.preserveDamagedStore("版本不受支持");
+      return;
+    }
+
+    this.fresh = false;
+    this.data = {
+      version: 1,
+      sessions: Array.isArray(parsed.sessions) ? parsed.sessions : [],
+      tasks: Array.isArray(parsed.tasks) ? parsed.tasks : [],
+      modelConfigs: Array.isArray(parsed.modelConfigs) ? parsed.modelConfigs : [],
+      settings: {
+        toolPolicy: parsed.settings?.toolPolicy ?? "ask",
+        autoApproved:
+          parsed.settings?.autoApproved && typeof parsed.settings.autoApproved === "object"
+            ? parsed.settings.autoApproved
+            : {}
+      }
+    };
   }
 
   get settings(): StoreSettings {
@@ -114,9 +166,17 @@ export class Store {
   }
 
   save(): Promise<void> {
+    if (this.saveBlocked) {
+      return Promise.reject(
+        new Error(this.recoveryNotice ?? "store.json 无法写入：原文件备份失败，已进入只读保护。")
+      );
+    }
     this.saveChain = this.saveChain.then(async () => {
       const temporary = `${this.storeFile}.tmp`;
-      await fs.writeFile(temporary, JSON.stringify(this.data, null, 2), "utf8");
+      await fs.writeFile(temporary, JSON.stringify(this.data, null, 2), {
+        encoding: "utf8",
+        mode: 0o600
+      });
       await fs.rename(temporary, this.storeFile);
     });
     return this.saveChain;

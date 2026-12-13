@@ -2,11 +2,11 @@ import path from "node:path";
 import type { AgentBudget, ToolPolicy } from "@response-harness/core";
 import { DEFAULT_WORKSPACE_TOOL_LIMITS, type WorkspaceToolLimits } from "@response-harness/tools";
 
-export type ProviderKind = "openai" | "mock";
+export type ProviderKind = "openai" | "deepseek" | "mock";
 
 export interface SeedModel {
   label: string;
-  kind: "openai-compatible" | "mock";
+  kind: "openai-compatible" | "deepseek" | "mock";
   baseUrl: string;
   model: string;
   apiKey: string;
@@ -54,10 +54,17 @@ function readPolicy(raw: string | undefined): ToolPolicy {
 }
 
 export function loadSettings(env: NodeJS.ProcessEnv = process.env): ApiSettings {
-  const providerKind: ProviderKind = env.HARNESS_PROVIDER === "mock" ? "mock" : "openai";
+  const providerKind: ProviderKind =
+    env.HARNESS_PROVIDER === "mock"
+      ? "mock"
+      : env.HARNESS_PROVIDER === "deepseek"
+        ? "deepseek"
+        : "openai";
   const maxTotalTokens = readNumber(env, "MAX_TOTAL_TOKENS", 0);
-  const baseUrl = env.MODEL_BASE_URL?.trim() ?? "";
-  const modelName = env.MODEL_NAME?.trim() ?? "";
+  const baseUrl =
+    env.MODEL_BASE_URL?.trim() ||
+    (providerKind === "deepseek" ? "https://api.deepseek.com/v1" : "");
+  const modelName = env.MODEL_NAME?.trim() || (providerKind === "deepseek" ? "deepseek-chat" : "");
   const apiKey = env.MODEL_API_KEY?.trim() ?? "";
   const temperature = readNumber(env, "MODEL_TEMPERATURE", 0.2);
   const timeoutMs = readNumber(env, "REQUEST_TIMEOUT_MS", 60_000);
@@ -76,7 +83,7 @@ export function loadSettings(env: NodeJS.ProcessEnv = process.env): ApiSettings 
       : baseUrl && modelName
         ? {
             label: modelName,
-            kind: "openai-compatible",
+            kind: providerKind === "deepseek" ? "deepseek" : "openai-compatible",
             baseUrl,
             model: modelName,
             apiKey,

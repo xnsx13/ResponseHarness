@@ -178,7 +178,11 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
                         type="button"
                         className="icon-button session-delete"
                         aria-label={`删除会话 ${session.title}`}
-                        onClick={() => void deleteSession(session.id)}
+                        onClick={() => {
+                          if (window.confirm(`删除会话「${session.title}」及其任务记录？`)) {
+                            void deleteSession(session.id);
+                          }
+                        }}
                       >
                         <Icon name="trash" />
                       </button>

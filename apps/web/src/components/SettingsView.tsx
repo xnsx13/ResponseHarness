@@ -6,10 +6,11 @@ import { Icon } from "./Icons";
 
 interface ModelForm {
   label: string;
-  kind: "openai-compatible" | "mock";
+  kind: "openai-compatible" | "deepseek" | "mock";
   baseUrl: string;
   model: string;
   apiKey: string;
+  clearKey: boolean;
   temperature: string;
   timeoutMs: string;
   isDefault: boolean;
@@ -21,15 +22,36 @@ const EMPTY_FORM: ModelForm = {
   baseUrl: "",
   model: "",
   apiKey: "",
+  clearKey: false,
   temperature: "0.2",
   timeoutMs: "60000",
   isDefault: false
 };
 
-const PRESETS: Array<{ label: string; baseUrl: string; model: string }> = [
-  { label: "DeepSeek", baseUrl: "https://api.deepseek.com/v1", model: "deepseek-chat" },
-  { label: "OpenAI", baseUrl: "https://api.openai.com/v1", model: "gpt-4o-mini" },
-  { label: "Ollama（本机）", baseUrl: "http://127.0.0.1:11434/v1", model: "llama3.1" }
+const PRESETS: Array<{
+  label: string;
+  kind: ModelForm["kind"];
+  baseUrl: string;
+  model: string;
+}> = [
+  {
+    label: "DeepSeek",
+    kind: "deepseek",
+    baseUrl: "https://api.deepseek.com/v1",
+    model: "deepseek-chat"
+  },
+  {
+    label: "OpenAI",
+    kind: "openai-compatible",
+    baseUrl: "https://api.openai.com/v1",
+    model: "gpt-4o-mini"
+  },
+  {
+    label: "Ollama（本机）",
+    kind: "openai-compatible",
+    baseUrl: "http://127.0.0.1:11434/v1",
+    model: "llama3.1"
+  }
 ];
 
 const POLICIES: Array<{ value: ToolPolicy; label: string; hint: string }> = [
@@ -45,6 +67,7 @@ function toForm(model: ModelConfigInfo): ModelForm {
     baseUrl: model.baseUrl,
     model: model.model,
     apiKey: "",
+    clearKey: false,
     temperature: String(model.temperature),
     timeoutMs: String(model.timeoutMs),
     isDefault: model.isDefault
@@ -57,9 +80,15 @@ function toRequest(form: ModelForm): UpsertModelRequest {
   return {
     label: form.label.trim(),
     kind: form.kind,
-    ...(form.kind === "openai-compatible" ? { baseUrl: form.baseUrl.trim() } : {}),
+    ...(form.kind === "mock" ? {} : { baseUrl: form.baseUrl.trim() }),
     model: form.model.trim(),
-    ...(form.apiKey === "" ? {} : { apiKey: form.apiKey }),
+    ...(form.kind === "mock"
+      ? {}
+      : form.clearKey
+        ? { apiKey: "" }
+        : form.apiKey.trim() === ""
+          ? {}
+          : { apiKey: form.apiKey.trim() }),
     ...(Number.isFinite(temperature) ? { temperature } : {}),
     ...(Number.isFinite(timeoutMs) ? { timeoutMs } : {}),
     isDefault: form.isDefault
@@ -76,9 +105,23 @@ export function SettingsView() {
 
   const health = state.health;
   const limits = health?.limits;
+  const editingModel =
+    editingId !== null && editingId !== "new"
+      ? state.models.find((model) => model.id === editingId)
+      : undefined;
 
-  const startNew = () => {
-    setForm(EMPTY_FORM);
+  const startNew = (preset?: (typeof PRESETS)[number]) => {
+    setForm(
+      preset
+        ? {
+            ...EMPTY_FORM,
+            label: preset.label,
+            kind: preset.kind,
+            baseUrl: preset.baseUrl,
+            model: preset.model
+          }
+        : EMPTY_FORM
+    );
     setFormError(null);
     setEditingId("new");
   };
@@ -92,6 +135,20 @@ export function SettingsView() {
   const submit = async () => {
     if (!form.label.trim() || !form.model.trim()) {
       setFormError("名称和模型名不能为空。");
+      return;
+    }
+    const temperature = Number(form.temperature);
+    if (!Number.isFinite(temperature) || temperature < 0 || temperature > 2) {
+      setFormError("温度必须是 0 到 2 之间的数字。");
+      return;
+    }
+    const timeoutMs = Number(form.timeoutMs);
+    if (!Number.isInteger(timeoutMs) || timeoutMs < 1_000 || timeoutMs > 600_000) {
+      setFormError("超时必须是 1000 到 600000 之间的整数（毫秒）。");
+      return;
+    }
+    if (form.kind === "openai-compatible" && !form.baseUrl.trim()) {
+      setFormError("OpenAI 兼容接口需要填写 Base URL。");
       return;
     }
     setSaving(true);
@@ -133,10 +190,39 @@ export function SettingsView() {
       </header>
 
       <div className="panel-body settings">
+        {state.settings?.storeNotice ? (
+          <div className="banner banner-error" role="alert">
+            <Icon name="alert" />
+            <span>数据文件已恢复：{state.settings.storeNotice}</span>
+          </div>
+        ) : null}
+
+        {state.models.length === 0 ? (
+          <section className="settings-card onboarding">
+            <h2>首次使用：连接一个模型</h2>
+            <p className="settings-note">
+              Response Harness 不提供公共模型服务。请填写自己的 API Key，或先使用内置 Mock
+              离线体验。密钥只保存在本机，不会上传到任何第三方服务器。
+            </p>
+            <div className="onboarding-actions">
+              <button
+                type="button"
+                className="button button-primary"
+                onClick={() => startNew(PRESETS[0])}
+              >
+                配置 DeepSeek
+              </button>
+              <button type="button" className="button" onClick={() => startNew()}>
+                手动添加
+              </button>
+            </div>
+          </section>
+        ) : null}
+
         <section className="settings-card">
           <div className="settings-card-head">
             <h2>模型服务</h2>
-            <button type="button" className="button button-primary" onClick={startNew}>
+            <button type="button" className="button button-primary" onClick={() => startNew()}>
               <Icon name="plus" />
               添加模型
             </button>
@@ -149,6 +235,7 @@ export function SettingsView() {
                   <span className="model-label">{model.label}</span>
                   {model.isDefault ? <span className="chip">默认</span> : null}
                   {model.kind === "mock" ? <span className="chip">Mock</span> : null}
+                  {model.kind === "deepseek" ? <span className="chip">DeepSeek</span> : null}
                   {model.hasKey ? <span className="chip">已存密钥</span> : null}
                 </div>
                 <div className="model-meta">
@@ -178,7 +265,13 @@ export function SettingsView() {
                   <button
                     type="button"
                     className="button button-danger"
-                    onClick={() => void removeModel(model.id)}
+                    onClick={() => {
+                      if (
+                        window.confirm(`删除模型「${model.label}」？已保存的密钥也会一并删除。`)
+                      ) {
+                        void removeModel(model.id);
+                      }
+                    }}
                   >
                     删除
                   </button>
@@ -211,6 +304,7 @@ export function SettingsView() {
                         setForm((current) => ({
                           ...current,
                           label: current.label || preset.label,
+                          kind: preset.kind,
                           baseUrl: preset.baseUrl,
                           model: preset.model
                         }))
@@ -240,18 +334,26 @@ export function SettingsView() {
                   }
                 >
                   <option value="openai-compatible">OpenAI 兼容接口</option>
+                  <option value="deepseek">DeepSeek（专用适配）</option>
                   <option value="mock">内置 Mock（离线调试）</option>
                 </select>
               </label>
 
-              {form.kind === "openai-compatible" ? (
+              {form.kind !== "mock" ? (
                 <>
                   <label className="field">
-                    <span>接口地址（Base URL）</span>
+                    <span>
+                      接口地址（Base URL）
+                      {form.kind === "deepseek" ? "（留空使用官方地址）" : ""}
+                    </span>
                     <input
                       value={form.baseUrl}
                       onChange={(event) => setForm({ ...form, baseUrl: event.target.value })}
-                      placeholder="https://api.deepseek.com/v1"
+                      placeholder={
+                        form.kind === "deepseek"
+                          ? "https://api.deepseek.com/v1"
+                          : "https://api.openai.com/v1"
+                      }
                     />
                   </label>
                   <label className="field">
@@ -259,21 +361,32 @@ export function SettingsView() {
                     <input
                       value={form.model}
                       onChange={(event) => setForm({ ...form, model: event.target.value })}
-                      placeholder="deepseek-chat"
+                      placeholder={form.kind === "deepseek" ? "deepseek-chat" : "gpt-4o-mini"}
                     />
                   </label>
                   <label className="field">
-                    <span>
-                      API Key{editingId === "new" ? "" : "（留空表示不修改，填写空格表示清空）"}
-                    </span>
+                    <span>API Key{editingId === "new" ? "" : "（留空表示不修改）"}</span>
                     <input
                       type="password"
                       value={form.apiKey}
                       onChange={(event) => setForm({ ...form, apiKey: event.target.value })}
                       placeholder="sk-..."
                       autoComplete="off"
+                      disabled={form.clearKey}
                     />
                   </label>
+                  {editingModel?.hasKey ? (
+                    <label className="checkbox">
+                      <input
+                        type="checkbox"
+                        checked={form.clearKey}
+                        onChange={(event) =>
+                          setForm({ ...form, clearKey: event.target.checked, apiKey: "" })
+                        }
+                      />
+                      <span>清除已保存的密钥</span>
+                    </label>
+                  ) : null}
                 </>
               ) : (
                 <label className="field">
@@ -414,6 +527,20 @@ export function SettingsView() {
               {state.settings.commandsEnabled ? "已启用" : "已禁用"}
             </p>
           ) : null}
+        </section>
+
+        <section className="settings-card">
+          <h2>关于</h2>
+          <p className="settings-note">
+            Response Harness v{health.version} · MIT License。应用在本机运行，不包含遥测，
+            不会自动上传会话、文件或密钥。
+          </p>
+          <p className="settings-note">
+            项目主页：
+            <a href="https://github.com/xnsx13/ResponseHarness" target="_blank" rel="noreferrer">
+              github.com/xnsx13/ResponseHarness
+            </a>
+          </p>
         </section>
       </div>
     </div>

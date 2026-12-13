@@ -7,7 +7,12 @@ import {
   type ModelTestResult,
   type UpsertModelRequest
 } from "@response-harness/core";
-import { OpenAICompatibleProvider, ScriptedProvider } from "@response-harness/provider";
+import {
+  DeepSeekProvider,
+  normalizeDeepSeekBaseUrl,
+  OpenAICompatibleProvider,
+  ScriptedProvider
+} from "@response-harness/provider";
 import type { KeyStore } from "./keystore.js";
 import type { ApiSettings } from "./settings.js";
 import type { ModelConfigRecord, Store } from "./store.js";
@@ -15,6 +20,35 @@ import type { ModelConfigRecord, Store } from "./store.js";
 export interface ModelRegistryOptions {
   /** Overrides provider construction; used by tests. */
   createProvider?: (record: ModelConfigRecord) => ModelProvider;
+}
+
+/** Turns a provider failure into an actionable, user-facing connection test message. */
+export function describeModelTestFailure(error: unknown): string {
+  const { code, message } = errorInfo(error, "provider_upstream");
+  switch (code) {
+    case "provider_auth":
+      return "认证失败：API Key 无效或没有访问权限（HTTP 401/403）。";
+    case "provider_timeout":
+      return "连接超时：请检查网络或代理，必要时增大超时时间。";
+    case "provider_aborted":
+      return "连接测试超时：请检查网络或代理后重试。";
+    case "provider_network":
+      return "无法连接模型服务：请检查 Base URL、网络与代理设置。";
+    case "provider_rate_limited":
+      return "请求被限流（HTTP 429），请稍后重试。";
+    case "provider_bad_request":
+      return "请求被拒绝：请检查模型名、Base URL 与请求参数。";
+    case "provider_unconfigured":
+      return "模型配置无效：请检查 Base URL（需以 http:// 或 https:// 开头）与模型名。";
+    case "provider_invalid_response":
+      return "接口响应无法解析：请确认 Base URL 指向 OpenAI 兼容接口。";
+    case "provider_upstream":
+      if (message.includes("402")) return "账户余额不足（HTTP 402）：请为服务商账户充值。";
+      if (message.includes("404")) return "接口地址不存在（HTTP 404）：请检查 Base URL。";
+      return "模型服务返回错误，请稍后重试。";
+    default:
+      return message;
+  }
 }
 
 export class ModelRegistry {
@@ -71,7 +105,11 @@ export class ModelRegistry {
 
   async create(request: UpsertModelRequest): Promise<ModelConfigInfo> {
     const kind = request.kind ?? "openai-compatible";
-    if (kind === "openai-compatible" && !request.baseUrl?.trim()) {
+    const baseUrl =
+      kind === "deepseek"
+        ? normalizeDeepSeekBaseUrl(request.baseUrl)
+        : (request.baseUrl?.trim() ?? "");
+    if (kind === "openai-compatible" && baseUrl === "") {
       throw new HarnessError(
         "invalid_request",
         "baseUrl is required for an OpenAI-compatible model."
@@ -82,7 +120,7 @@ export class ModelRegistry {
       id: randomUUID(),
       label: request.label.trim(),
       kind,
-      baseUrl: request.baseUrl?.trim() ?? "",
+      baseUrl,
       model: request.model.trim(),
       temperature: request.temperature ?? 0.2,
       timeoutMs: request.timeoutMs ?? 60_000,
@@ -90,7 +128,7 @@ export class ModelRegistry {
       createdAt: Date.now()
     };
     await this.store.addModelConfig(record);
-    if (request.apiKey !== undefined && request.apiKey !== "") {
+    if (record.kind !== "mock" && request.apiKey !== undefined && request.apiKey !== "") {
       await this.keys.set(record.id, request.apiKey);
     }
     return this.toInfo(record);
@@ -100,7 +138,12 @@ export class ModelRegistry {
     const existing = this.store.getModelConfig(id);
     if (!existing) throw new HarnessError("not_found", "The model configuration does not exist.");
     const kind = request.kind ?? existing.kind;
-    const baseUrl = request.baseUrl?.trim() ?? existing.baseUrl;
+    const baseUrl =
+      kind === "deepseek"
+        ? normalizeDeepSeekBaseUrl(
+            request.baseUrl ?? (existing.kind === "deepseek" ? existing.baseUrl : undefined)
+          )
+        : (request.baseUrl?.trim() ?? existing.baseUrl);
     if (kind === "openai-compatible" && baseUrl === "") {
       throw new HarnessError(
         "invalid_request",
@@ -119,7 +162,10 @@ export class ModelRegistry {
     });
     if (!updated) throw new HarnessError("not_found", "The model configuration does not exist.");
 
-    if (request.apiKey !== undefined) {
+    if (updated.kind === "mock") {
+      // The offline fixture never calls a remote API; do not keep an old secret.
+      await this.keys.delete(id);
+    } else if (request.apiKey !== undefined) {
       if (request.apiKey === "") await this.keys.delete(id);
       else await this.keys.set(id, request.apiKey);
     }
@@ -159,6 +205,18 @@ export class ModelRegistry {
 
     const apiKey = (await this.keys.get(record.id)) ?? "";
     try {
+      if (record.kind === "deepseek") {
+        return {
+          provider: new DeepSeekProvider({
+            baseUrl: record.baseUrl,
+            model: record.model,
+            apiKey,
+            timeoutMs: record.timeoutMs,
+            temperature: record.temperature
+          }),
+          record
+        };
+      }
       return {
         provider: new OpenAICompatibleProvider({
           baseUrl: record.baseUrl,
@@ -180,22 +238,30 @@ export class ModelRegistry {
   async test(id: string): Promise<ModelTestResult> {
     const startedAt = Date.now();
     let provider: ModelProvider;
+    let timeoutMs: number;
     try {
-      ({ provider } = await this.resolve(id));
+      ({
+        provider,
+        record: { timeoutMs }
+      } = await this.resolve(id));
     } catch (error) {
-      return { ok: false, message: errorInfo(error).message, latencyMs: 0 };
+      return { ok: false, message: describeModelTestFailure(error), latencyMs: 0 };
     }
 
+    // Connection tests should fail fast instead of leaving the settings page
+    // waiting for the full per-request budget.
+    const testTimeoutMs = Math.max(1_000, Math.min(timeoutMs, 20_000));
     try {
       await provider.complete({
         messages: [{ role: "user", content: "Reply with the single word: ok" }],
-        tools: []
+        tools: [],
+        signal: AbortSignal.timeout(testTimeoutMs)
       });
       return { ok: true, message: "连接成功", latencyMs: Date.now() - startedAt };
     } catch (error) {
       return {
         ok: false,
-        message: errorInfo(error, "provider_upstream").message,
+        message: describeModelTestFailure(error),
         latencyMs: Date.now() - startedAt
       };
     }

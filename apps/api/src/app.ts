@@ -282,7 +282,8 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     gitAvailable,
     commandsEnabled: settings.allowCommands,
     dataDir: settings.dataDir,
-    keyStorage: keys.describe()
+    keyStorage: keys.describe(),
+    storeNotice: store.notice
   }));
 
   app.put("/api/v1/settings", async (request) => {

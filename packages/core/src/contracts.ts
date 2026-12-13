@@ -51,7 +51,7 @@ export interface GitDiffInfo {
 export interface ModelConfigInfo {
   id: string;
   label: string;
-  kind: "openai-compatible" | "mock";
+  kind: "openai-compatible" | "deepseek" | "mock";
   baseUrl: string;
   model: string;
   temperature: number;
@@ -63,7 +63,7 @@ export interface ModelConfigInfo {
 
 export interface UpsertModelRequest {
   label: string;
-  kind?: "openai-compatible" | "mock";
+  kind?: "openai-compatible" | "deepseek" | "mock";
   baseUrl?: string;
   model: string;
   /** Omitted leaves the stored key unchanged; an empty string clears it. */

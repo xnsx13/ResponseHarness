@@ -14,6 +14,9 @@ coverage/
 
 # Internal Phase 1 process reports (DSH track); kept locally only.
 docs/phase1/
+
+# Internal Phase 2 acceptance reports; public docs live in docs/.
+docs/phase2/
 *.db
 *.sqlite
 .vscode/

@@ -26,6 +26,15 @@
 - [x] 审批闸门后的命令执行（`run_command`：工作区 cwd、超时、输出截断、环境变量清洗）
 - [x] PowerShell 客户端模块（`tools/powershell`，外部 Agent 接入）
 
+## V0.2.x — Open-source readiness（已完成）
+
+- [x] Windows 安装、首次启动、配置与故障排查文档
+- [x] 首次使用引导、可操作的连接测试错误、清除密钥与删除确认
+- [x] DeepSeek 专用适配（官方默认地址与模型、地址归一化、402/404 提示）
+- [x] 损坏的 store/keys/desktop 配置自动备份与恢复
+- [x] 退出时关闭内嵌 API、删除端口发现文件、原子写入配置
+- [x] 依赖许可证汇总、Issue/PR 模板、根级安全策略与贡献指南
+
 ## V0.3 — Coding depth
 
 - [ ] 项目分析器（语言、包管理器、入口、测试命令）

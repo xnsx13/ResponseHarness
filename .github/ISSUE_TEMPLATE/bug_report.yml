@@ -1,0 +1,77 @@
+name: Bug report
+description: Report a reproducible problem with Response Harness
+title: "[Bug]: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈。请先搜索现有 Issue，并确认问题可以在最新代码或最新构建上复现。
+
+        **不要在 Issue 中粘贴 API Key、Token、`.env` 内容、私有仓库地址或用户文件。**
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: 设置页显示的版本，或提交 SHA / Actions 运行链接
+      placeholder: "0.2.0 / commit 1ffd2da"
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: Windows 版本、安装版或免安装版、Node/pnpm 版本（源码运行）
+      placeholder: "Windows 11 23H2 x64, installed 0.2.0"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: 最小、可重复的操作步骤
+      placeholder: |
+        1. 打开...
+        2. 配置...
+        3. 发送任务...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+      description: 包含错误提示原文；请先删除密钥与隐私信息
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs (optional)
+      description: 相关日志或截图。上传前请脱敏。
+      render: text
+  - type: dropdown
+    id: provider
+    attributes:
+      label: Model provider
+      options:
+        - DeepSeek
+        - OpenAI compatible
+        - Ollama
+        - Built-in Mock
+        - Not applicable
+    validations:
+      required: false
+  - type: checkboxes
+    id: confirmations
+    attributes:
+      label: Confirmations
+      options:
+        - label: 我已搜索现有 Issue，未发现重复问题
+          required: true
+        - label: 我已删除所有密钥、Token 与私人数据
+          required: true

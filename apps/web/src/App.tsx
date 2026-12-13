@@ -11,7 +11,7 @@ import { ToastHost } from "./components/ToastHost";
 import { useHarness } from "./state/store";
 
 export function App() {
-  const { state, reload } = useHarness();
+  const { state, reload, setView } = useHarness();
   const [drawerOpen, setDrawerOpen] = useState(false);
 
   useEffect(() => {
@@ -39,6 +39,16 @@ export function App() {
         <Sidebar open={drawerOpen} onClose={() => setDrawerOpen(false)} />
 
         <main className="main" id="main">
+          {state.settings?.storeNotice ? (
+            <div className="banner banner-warn" role="alert">
+              <Icon name="alert" />
+              <span>数据文件已恢复：{state.settings.storeNotice}</span>
+              <button type="button" className="button" onClick={() => setView("settings")}>
+                查看设置
+              </button>
+            </div>
+          ) : null}
+
           {state.bootstrapError ? (
             <div className="banner banner-error" role="alert">
               <Icon name="alert" />

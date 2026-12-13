@@ -211,6 +211,31 @@ describe("/api/v1/models", () => {
     await app.close();
   });
 
+  it("seeds a DeepSeek model with the official endpoint defaults", async () => {
+    const app = await makeApp({
+      HARNESS_PROVIDER: "deepseek",
+      MODEL_API_KEY: "sk-seeded",
+      MODEL_BASE_URL: "",
+      MODEL_NAME: ""
+    });
+
+    const health = await app.inject({ method: "GET", url: "/health" });
+    const models = await app.inject({ method: "GET", url: "/api/v1/models" });
+
+    expect(health.json().provider).toMatchObject({
+      kind: "deepseek",
+      model: "deepseek-chat",
+      configured: true
+    });
+    expect(models.json().models[0]).toMatchObject({
+      kind: "deepseek",
+      baseUrl: "https://api.deepseek.com/v1",
+      model: "deepseek-chat",
+      hasKey: true
+    });
+    await app.close();
+  });
+
   it("tests the seeded mock model successfully", async () => {
     const app = await makeApp();
     const id = (await app.inject({ method: "GET", url: "/api/v1/models" })).json().models[0]
@@ -219,6 +244,87 @@ describe("/api/v1/models", () => {
     const result = await app.inject({ method: "POST", url: `/api/v1/models/${id}/test` });
 
     expect(result.json()).toMatchObject({ ok: true });
+    await app.close();
+  });
+
+  it("stores DeepSeek models with the official endpoint when the URL is left blank", async () => {
+    const app = await makeApp();
+
+    const created = await app.inject({
+      method: "POST",
+      url: "/api/v1/models",
+      payload: {
+        label: "DeepSeek",
+        kind: "deepseek",
+        model: "deepseek-chat",
+        apiKey: "sk-secret-value"
+      }
+    });
+
+    expect(created.statusCode).toBe(201);
+    expect(created.json()).toMatchObject({
+      kind: "deepseek",
+      baseUrl: "https://api.deepseek.com/v1",
+      model: "deepseek-chat",
+      hasKey: true
+    });
+    expect(JSON.stringify(created.json())).not.toContain("sk-secret-value");
+    await app.close();
+  });
+
+  it("drops stored credentials when a model is switched to Mock", async () => {
+    const app = await makeApp();
+    const created = await app.inject({
+      method: "POST",
+      url: "/api/v1/models",
+      payload: {
+        label: "Remote",
+        kind: "openai-compatible",
+        baseUrl: "https://api.example.com/v1",
+        model: "test-model",
+        apiKey: "sk-secret-value"
+      }
+    });
+    expect(created.json().hasKey).toBe(true);
+
+    const updated = await app.inject({
+      method: "PUT",
+      url: `/api/v1/models/${created.json().id}`,
+      payload: { label: "Offline", kind: "mock", model: "mock-coder" }
+    });
+
+    expect(updated.json()).toMatchObject({ kind: "mock", hasKey: false });
+    await app.close();
+  });
+
+  it("returns actionable connection test errors", async () => {
+    const failing: ModelProvider = {
+      kind: "openai-compatible",
+      model: "test-model",
+      complete: async () => {
+        throw new HarnessError("provider_auth", "upstream rejected credentials");
+      }
+    };
+    const app = await makeApp({}, () => failing);
+    const created = await app.inject({
+      method: "POST",
+      url: "/api/v1/models",
+      payload: {
+        label: "DeepSeek",
+        kind: "deepseek",
+        model: "deepseek-chat",
+        apiKey: "sk-secret-value"
+      }
+    });
+
+    const result = await app.inject({
+      method: "POST",
+      url: `/api/v1/models/${created.json().id}/test`
+    });
+
+    expect(result.json()).toMatchObject({ ok: false });
+    expect(result.json().message).toContain("认证失败");
+    expect(result.json().message).not.toContain("sk-secret");
     await app.close();
   });
 });

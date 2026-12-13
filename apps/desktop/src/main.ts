@@ -13,22 +13,45 @@ type HarnessServer = Awaited<ReturnType<typeof buildApp>>;
 
 let server: HarnessServer | null = null;
 let window: BrowserWindow | null = null;
+let quitting = false;
 
 function configFile(): string {
   return path.join(app.getPath("userData"), "desktop.json");
 }
 
+function serverInfoFile(): string {
+  return path.join(app.getPath("userData"), "server.json");
+}
+
 async function readConfig(): Promise<DesktopConfig> {
+  let raw: string;
   try {
-    return JSON.parse(await fs.readFile(configFile(), "utf8")) as DesktopConfig;
+    raw = await fs.readFile(configFile(), "utf8");
   } catch {
+    return {};
+  }
+  try {
+    const parsed = JSON.parse(raw) as DesktopConfig;
+    return {
+      ...(typeof parsed?.workspaceRoot === "string" ? { workspaceRoot: parsed.workspaceRoot } : {})
+    };
+  } catch {
+    // Preserve a damaged file for inspection instead of silently overwriting it.
+    const backup = `${configFile()}.corrupt-${new Date().toISOString().replace(/[:.]/g, "-")}`;
+    await fs.rename(configFile(), backup).catch(() => undefined);
+    console.warn(`[harness] desktop.json 无法解析，已备份为 ${path.basename(backup)}。`);
     return {};
   }
 }
 
 async function writeConfig(config: DesktopConfig): Promise<void> {
   await fs.mkdir(path.dirname(configFile()), { recursive: true });
-  await fs.writeFile(configFile(), JSON.stringify(config, null, 2), "utf8");
+  const temporary = `${configFile()}.tmp`;
+  await fs.writeFile(temporary, JSON.stringify(config, null, 2), {
+    encoding: "utf8",
+    mode: 0o600
+  });
+  await fs.rename(temporary, configFile());
 }
 
 async function webDist(): Promise<string> {
@@ -72,7 +95,7 @@ async function startServer(): Promise<string> {
   // Lets the PowerShell module (and other local tools) discover the random port.
   await fs
     .writeFile(
-      path.join(userData, "server.json"),
+      serverInfoFile(),
       `${JSON.stringify({ url, port, pid: process.pid, startedAt: Date.now() }, null, 2)}\n`,
       "utf8"
     )
@@ -85,6 +108,19 @@ async function restartServer(): Promise<void> {
   server = null;
   const url = await startServer();
   await window?.loadURL(url);
+}
+
+/** Closes the embedded API and removes its discovery file before quitting. */
+async function shutdown(): Promise<void> {
+  const current = server;
+  server = null;
+  if (current) {
+    await Promise.race([
+      current.close().catch(() => undefined),
+      new Promise<void>((resolve) => setTimeout(resolve, 3_000))
+    ]);
+  }
+  await fs.rm(serverInfoFile(), { force: true }).catch(() => undefined);
 }
 
 async function chooseWorkspaceRoot(): Promise<void> {
@@ -193,7 +229,10 @@ if (!app.requestSingleInstanceLock()) {
     app.quit();
   });
 
-  app.on("before-quit", () => {
-    void server?.close();
+  app.on("before-quit", (event) => {
+    if (quitting) return;
+    quitting = true;
+    event.preventDefault();
+    void shutdown().finally(() => app.quit());
   });
 }

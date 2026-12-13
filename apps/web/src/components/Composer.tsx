@@ -11,7 +11,7 @@ interface ComposerProps {
 const STEP_PRESETS = [2, 4, 8];
 
 export function Composer({ draft, onDraftChange, running }: ComposerProps) {
-  const { state, send, stop, setModel, setMaxSteps } = useHarness();
+  const { state, send, stop, setModel, setMaxSteps, setView } = useHarness();
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const serverMaxSteps = state.health?.limits.maxSteps ?? 8;
 
@@ -42,7 +42,12 @@ export function Composer({ draft, onDraftChange, running }: ComposerProps) {
         <p className="composer-hint">请先在左侧选择或创建一个工作区。</p>
       ) : null}
       {state.models.length === 0 ? (
-        <p className="composer-hint">尚未配置模型，请先在「设置」中添加。</p>
+        <p className="composer-hint">
+          尚未配置模型。
+          <button type="button" className="link-button" onClick={() => setView("settings")}>
+            前往设置
+          </button>
+        </p>
       ) : null}
       <div className="composer-box">
         <textarea

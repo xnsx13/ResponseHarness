@@ -132,6 +132,20 @@ function classifyStatus(status: number): { code: ErrorCode; retryable: boolean; 
       message: "The model provider rate-limited the request (HTTP 429)."
     };
   }
+  if (status === 402) {
+    return {
+      code: "provider_upstream",
+      retryable: false,
+      message: "The model provider account has insufficient balance (HTTP 402)."
+    };
+  }
+  if (status === 404) {
+    return {
+      code: "provider_upstream",
+      retryable: false,
+      message: "The model provider endpoint was not found (HTTP 404). Check the base URL."
+    };
+  }
   if (status === 400 || status === 422) {
     return {
       code: "provider_bad_request",
@@ -241,7 +255,7 @@ function parseCompleteData(data: unknown): ParsedResponse {
 }
 
 export class OpenAICompatibleProvider implements ModelProvider {
-  readonly kind = "openai-compatible";
+  readonly kind: string = "openai-compatible";
   readonly model: string;
 
   private readonly baseUrl: string;

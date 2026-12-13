@@ -13,7 +13,7 @@ const SUGGESTIONS = [
 ];
 
 export function ChatPanel() {
-  const { state, tasks, activeSession } = useHarness();
+  const { state, tasks, activeSession, setView } = useHarness();
   const [draft, setDraft] = useState("");
   const scrollerRef = useRef<HTMLDivElement>(null);
   const stickRef = useRef(true);
@@ -72,10 +72,32 @@ export function ChatPanel() {
             <div className="welcome">
               <BrandMark />
               <h2>Response Harness</h2>
-              <p>
-                提交一个编程任务，Agent
-                会在限定的工作区内读取、执行命令并修改文件；写文件与命令执行前会请求审批，每次文件变更都可以接受或回滚。
-              </p>
+              {state.models.length === 0 ? (
+                <div className="welcome-setup">
+                  <p>
+                    首次使用需要连接一个模型服务。你可以填写自己的 DeepSeek / OpenAI
+                    兼容接口密钥，或先用内置 Mock 离线体验；密钥只保存在本机。
+                  </p>
+                  <button
+                    type="button"
+                    className="button button-primary"
+                    onClick={() => setView("settings")}
+                  >
+                    配置模型
+                  </button>
+                </div>
+              ) : (
+                <p>
+                  提交一个编程任务，Agent
+                  会在限定的工作区内读取、执行命令并修改文件；写文件与命令执行前会请求审批，每次文件变更都可以接受或回滚。
+                </p>
+              )}
+              {state.workspaces.length === 0 ? (
+                <p className="welcome-note">
+                  还没有工作区：请在左侧点击「新建工作区」，或通过「文件 →
+                  选择工作区根目录…」打开本机目录。
+                </p>
+              ) : null}
               <div className="suggestions">
                 {SUGGESTIONS.map((text) => (
                   <button
