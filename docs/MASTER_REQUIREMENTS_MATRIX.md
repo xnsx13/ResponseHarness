@@ -41,7 +41,7 @@ Stage 1 在分支 `feature/stage1-config-center`（基于 `main` 的 `da2a6ce`�
 | B11 | DeepSeek 默认模型 | DONE（候选） | 首次启动默认 DeepSeek、无假密钥、缺 Key 提示、Mock/兼容 Provider 切换、默认值测试 | 真实 DeepSeek E2E 仍受 B14 阻塞 |
 | B13 | 模型路由/选择 | PARTIAL | Agent/任务级模型选择、默认模型、启用/禁用、0–5 次可重试包装 | 无步骤级路由、降级链与费用策略 |
 
-本地验证（分支）：`pnpm test` 229 通过、1 跳过；`pnpm typecheck`、`pnpm format:check`、`pnpm build` 通过。分支 CI 与真实 DeepSeek 调用尚未完成，不能据此把候选状态改为正式 DONE。
+本地验证（分支）：`pnpm test` 229 通过、1 跳过；`pnpm typecheck`、`pnpm format:check`、`pnpm build` 通过。Windows CI 已通过（证据见 PR #2），真实 DeepSeek 调用尚未完成；候选状态仍需合并验收后才能转为正式 DONE。
 
 ## A. 配置与可扩展核心（7 项）
 
