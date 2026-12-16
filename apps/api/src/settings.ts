@@ -57,9 +57,9 @@ export function loadSettings(env: NodeJS.ProcessEnv = process.env): ApiSettings 
   const providerKind: ProviderKind =
     env.HARNESS_PROVIDER === "mock"
       ? "mock"
-      : env.HARNESS_PROVIDER === "deepseek"
-        ? "deepseek"
-        : "openai";
+      : env.HARNESS_PROVIDER === "openai"
+        ? "openai"
+        : "deepseek";
   const maxTotalTokens = readNumber(env, "MAX_TOTAL_TOKENS", 0);
   const baseUrl =
     env.MODEL_BASE_URL?.trim() ||
@@ -82,7 +82,7 @@ export function loadSettings(env: NodeJS.ProcessEnv = process.env): ApiSettings 
         }
       : baseUrl && modelName
         ? {
-            label: modelName,
+            label: providerKind === "deepseek" ? "DeepSeek" : modelName,
             kind: providerKind === "deepseek" ? "deepseek" : "openai-compatible",
             baseUrl,
             model: modelName,

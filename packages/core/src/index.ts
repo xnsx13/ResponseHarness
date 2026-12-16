@@ -1,5 +1,6 @@
 export * from "./agent.js";
 export * from "./budget.js";
+export * from "./config.js";
 export * from "./contracts.js";
 export * from "./errors.js";
 export * from "./redact.js";

@@ -1,6 +1,11 @@
 import type {
+  AgentConfig,
+  AgentConfigInput,
   ApiErrorBody,
   ChangeInfo,
+  ConfigSection,
+  ConfigSnapshot,
+  ConfigStatus,
   CreateSessionRequest,
   CreateTaskRequest,
   FileContent,
@@ -10,14 +15,21 @@ import type {
   HealthInfo,
   ModelConfigInfo,
   ModelTestResult,
+  PromptConfig,
+  PromptConfigInput,
+  ProviderDescriptor,
   SessionDetail,
   SessionInfo,
   TaskDetail,
   TaskEvent,
   TaskEventType,
   TaskInfo,
+  ToolConfigInput,
+  ToolConfigView,
   ToolPolicy,
   UpsertModelRequest,
+  WorkflowConfig,
+  WorkflowConfigInput,
   WorkspaceInfo
 } from "@response-harness/core";
 
@@ -181,7 +193,53 @@ export const api = {
   deleteModel: (id: string): Promise<void> =>
     request<void>(`/api/v1/models/${encodeURIComponent(id)}`, { method: "DELETE" }),
   testModel: (id: string): Promise<ModelTestResult> =>
-    request<ModelTestResult>(`/api/v1/models/${encodeURIComponent(id)}/test`, { method: "POST" })
+    request<ModelTestResult>(`/api/v1/models/${encodeURIComponent(id)}/test`, { method: "POST" }),
+
+  config: (): Promise<ConfigSnapshot> => request<ConfigSnapshot>("/api/v1/config"),
+  configStatus: (): Promise<ConfigStatus> => request<ConfigStatus>("/api/v1/config/status"),
+  providers: (): Promise<{ providers: ProviderDescriptor[] }> =>
+    request<{ providers: ProviderDescriptor[] }>("/api/v1/providers"),
+  validateConfig: (
+    section: ConfigSection,
+    value: unknown
+  ): Promise<{ ok: boolean; issues: Array<{ path: string; message: string }> }> =>
+    request("/api/v1/config/validate", json({ section, value })),
+
+  createPrompt: (body: PromptConfigInput): Promise<PromptConfig> =>
+    request<PromptConfig>("/api/v1/config/prompts", json(body)),
+  updatePrompt: (id: string, body: PromptConfigInput): Promise<PromptConfig> =>
+    request<PromptConfig>(`/api/v1/config/prompts/${encodeURIComponent(id)}`, {
+      ...json(body),
+      method: "PUT"
+    }),
+  deletePrompt: (id: string): Promise<void> =>
+    request<void>(`/api/v1/config/prompts/${encodeURIComponent(id)}`, { method: "DELETE" }),
+
+  createAgent: (body: AgentConfigInput): Promise<AgentConfig> =>
+    request<AgentConfig>("/api/v1/config/agents", json(body)),
+  updateAgent: (id: string, body: AgentConfigInput): Promise<AgentConfig> =>
+    request<AgentConfig>(`/api/v1/config/agents/${encodeURIComponent(id)}`, {
+      ...json(body),
+      method: "PUT"
+    }),
+  deleteAgent: (id: string): Promise<void> =>
+    request<void>(`/api/v1/config/agents/${encodeURIComponent(id)}`, { method: "DELETE" }),
+
+  updateToolConfig: (name: string, body: ToolConfigInput): Promise<ToolConfigView> =>
+    request<ToolConfigView>(`/api/v1/config/tools/${encodeURIComponent(name)}`, {
+      ...json(body),
+      method: "PUT"
+    }),
+
+  createWorkflow: (body: WorkflowConfigInput): Promise<WorkflowConfig> =>
+    request<WorkflowConfig>("/api/v1/config/workflows", json(body)),
+  updateWorkflow: (id: string, body: WorkflowConfigInput): Promise<WorkflowConfig> =>
+    request<WorkflowConfig>(`/api/v1/config/workflows/${encodeURIComponent(id)}`, {
+      ...json(body),
+      method: "PUT"
+    }),
+  deleteWorkflow: (id: string): Promise<void> =>
+    request<void>(`/api/v1/config/workflows/${encodeURIComponent(id)}`, { method: "DELETE" })
 };
 
 const TASK_EVENT_TYPES: TaskEventType[] = [

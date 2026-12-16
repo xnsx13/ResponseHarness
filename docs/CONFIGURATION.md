@@ -6,7 +6,8 @@
 
 | 配置 | 存储位置 | 何时生效 |
 | --- | --- | --- |
-| 模型列表、API Key、温度、超时 | 桌面版 `data/store.json` + `data/keys.json`；开发版 `data/` | 界面保存后立即生效 |
+| 模型列表、API Key、温度、超时、启用、能力、重试 | 桌面版 `data/store.json` + `data/keys.json`；开发版 `data/` | 界面保存后立即生效 |
+| Prompt、Agent、Tool、Workflow 配置 | `data/store.json` 的 `config` 节 | 保存后立即生效；任务启动时解析 |
 | 工具策略 `ask` / `allow` / `deny` | `data/store.json` 的 `settings.toolPolicy` | 修改后立即生效；首次运行由 `HARNESS_TOOL_POLICY` 初始化 |
 | 按工作区的「始终允许」 | `data/store.json` 的 `settings.autoApproved`（仅 L1 文件工具） | 审批时写入 |
 | 桌面工作区根目录 | `%APPDATA%\Response Harness\desktop.json` | 通过菜单选择后重启内嵌 API 生效 |
@@ -26,7 +27,7 @@
 ├── desktop.json                 # { "workspaceRoot": "..." }
 ├── server.json                  # { url, port, pid, startedAt }，正常退出时删除
 └── data\
-    ├── store.json               # 会话、任务元数据、模型配置、工具策略
+    ├── store.json               # 会话、任务、模型、工具策略与配置中心
     ├── keys.json                # 模型密钥（桌面版为系统密钥链密文）
     └── events\<taskId>.jsonl    # 每个任务的事件日志
 ```
@@ -37,13 +38,35 @@
 
 ### 文件格式
 
-- `store.json`：`version: 1`，包含 `sessions`、`tasks`、`modelConfigs`、`settings`。
+- `store.json`：`version: 1`，包含 `sessions`、`tasks`、`modelConfigs`、`settings`、`config`。`config.version` 独立为 `1`，保存 Prompt、Agent、Tool 覆盖与 Workflow 定义。
 - `keys.json`：`version: 1`，`keys` 为 `模型 id → "plain:..."` 或 `"enc:..."`。
 - 事件日志：每行一个 JSON 事件，`seq` 在任务内单调递增；崩溃产生的半行会被忽略。
 
 不要在多实例间共享同一个数据目录。一个数据目录只应由一个进程写入。
 
-## 3. 密钥存储
+## 3. 配置中心
+
+Stage 1 起，「设置 → 配置中心」统一管理五类配置：
+
+| 配置 | 能力 |
+| --- | --- |
+| Model | 多模型、Provider 类型、Base URL、模型名、密钥引用、温度/超时/重试/采样参数、能力声明、启用、默认 |
+| Prompt | CRUD、启用/默认、版本、变量校验（`workspace`、`task`、`model`、`date`） |
+| Agent | CRUD、模型/Prompt 引用、工具允许列表、能力声明、启用/默认、单 Agent 运行 |
+| Tool | 启停、风险上调（不能低于基线）、描述覆盖、参数 Schema 查看 |
+| Workflow | 步骤、依赖、Agent/Prompt 引用、版本、启用、环与依赖校验；**不执行** |
+
+约束：
+
+- 禁用项不能设为默认；默认项删除后自动提升另一个启用项；
+- 被 Agent 或 Workflow 引用的 Prompt、被 Workflow 引用的 Agent 不能删除；
+- Agent 的允许列表只能收窄全局启用工具；
+- 工具配置不能降低风险，也不能绕过命令审批；
+- Workflow 只保存定义，没有执行器或多 Agent 调度。
+
+配置写入只接受本机回环地址；详细存储与安全边界见 `docs/phase4/CONFIG_STORAGE_AND_SECURITY.md`。架构说明见 `docs/phase4/CONFIG_CENTER_ARCHITECTURE.md`。
+
+## 4. 密钥存储
 
 - 桌面版：Electron `safeStorage` 可用时使用系统密钥链加密，`keys.json` 中保存 `enc:` 前缀的密文。
 - 非桌面运行或系统加密不可用时：`keys.json` 保存 `plain:` 前缀的明文，文件以 `0600` 模式写入（Windows 上依赖用户目录 ACL）。
@@ -52,7 +75,7 @@
 - 界面只显示「已存密钥」标记，不显示密钥本身。
 - 删除模型或勾选「清除已保存的密钥」会删除对应条目。
 
-## 4. 损坏恢复
+## 5. 损坏恢复
 
 - `store.json` 不是有效 JSON 或版本不受支持时：复制为 `store.json.corrupt-<时间戳>`，以空数据启动，并在界面顶部与「设置」显示恢复提示。复制失败时阻止写入，保留原文件。
 - `keys.json` 不是有效 JSON 或结构无效时：重命名为 `keys.json.corrupt-<时间戳>`，以空密钥存储启动。已保存的密钥会失效，需要重新填写。文件存在但无法读取（权限/占用）时**阻止写入**，避免覆盖原文件。
@@ -66,7 +89,7 @@
 3. 如需恢复，可将 `*.corrupt-*` 文件改回原名并人工修复 JSON；否则保留备份，让应用生成新文件。
 4. 重新启动并检查模型、工具策略与会话。
 
-## 5. 重置应用
+## 6. 重置应用
 
 彻底重置会删除会话、任务、事件与密钥，请先备份：
 
@@ -77,12 +100,12 @@ Rename-Item "$env:APPDATA\Response Harness" "Response Harness.backup-$(Get-Date 
 
 下次启动会创建全新数据目录。仅想重置界面选择时，可删除 `desktop.json`；仅想重置模型与设置时，可删除 `data/store.json`（会同时丢失会话与任务元数据）。
 
-## 6. 环境变量
+## 7. 环境变量
 
 | 变量 | 默认值 | 说明 |
 | --- | --- | --- |
-| `HARNESS_PROVIDER` | `openai` | `openai`、`deepseek` 或 `mock`，仅影响首次运行创建的默认模型 |
-| `MODEL_BASE_URL` | 空；`deepseek` 时为官方地址 | OpenAI 兼容服务地址 |
+| `HARNESS_PROVIDER` | `deepseek` | `openai`、`deepseek` 或 `mock`，仅影响首次运行创建的默认模型 |
+| `MODEL_BASE_URL` | 空；`deepseek` 时为 `https://api.deepseek.com/v1` | OpenAI 兼容服务地址 |
 | `MODEL_API_KEY` | 空 | 默认模型的密钥，之后可在界面管理 |
 | `MODEL_NAME` | 空；`deepseek` 时为 `deepseek-chat` | 默认模型名 |
 | `MODEL_TEMPERATURE` | `0.2` | 采样温度 |
@@ -111,6 +134,8 @@ Rename-Item "$env:APPDATA\Response Harness" "Response Harness.backup-$(Get-Date 
 | `MAX_DIFF_BYTES` | `32768` | 变更记录与 Diff 上限 |
 | `HARNESS_MOCK_DELAY_MS` | `0` | Mock Provider 每次响应延迟 |
 
+新安装默认使用 DeepSeek，但不会生成假密钥。没有密钥时界面会提示，模型调用失败；需要离线时请显式使用 `HARNESS_PROVIDER=mock`。DeepSeek 配置细节见 `docs/phase4/DEEPSEEK_SETUP.md`。
+
 DeepSeek 首次运行示例：
 
 ```dotenv
@@ -119,7 +144,7 @@ MODEL_API_KEY=你的密钥
 # MODEL_BASE_URL 与 MODEL_NAME 可省略，使用官方默认值
 ```
 
-## 7. 工具策略
+## 8. 工具策略
 
 | 策略 | 行为 |
 | --- | --- |
@@ -129,13 +154,15 @@ MODEL_API_KEY=你的密钥
 
 `allow_always` 按工作区记住工具名，保存在 `store.json`，但**仅对 L1 文件工具生效**。`run_command`（L2）不提供持久化授权，即使旧版本数据中已有记录也会被忽略，每次执行都必须重新审批。切换策略不会清除这些记录。
 
-## 8. 本地 API
+## 9. 本地 API
 
 - 源码运行默认 `http://127.0.0.1:3210`。
 - 桌面版使用随机端口，只监听 `127.0.0.1`，端口写入 `server.json` 供 PowerShell 模块发现。
-- API 没有认证。不要修改 `HOST` 将其暴露到公网，也不要通过反向代理公开。
+- 配置中心接口：`GET /api/v1/config`、`GET /api/v1/config/status`、`GET /api/v1/providers`、`POST /api/v1/config/validate`，以及 `/api/v1/config/prompts|agents|tools|workflows` 的 CRUD。
+- 配置写操作（`/api/v1/settings`、`/api/v1/models`、`/api/v1/config*`）只接受回环地址，非回环请求返回 `config_forbidden`；`/api/v1/config/validate` 只读校验不受限制。
+- API 没有认证。不要修改 `HOST` 将其暴露到公网，也不要通过反向代理公开。回环写限制不是认证。
 
-## 9. 安全边界
+## 10. 安全边界
 
 ### 命令执行
 
@@ -153,7 +180,8 @@ MODEL_API_KEY=你的密钥
 ### 密钥与日志
 
 - 桌面版使用系统密钥链加密密钥；源码运行仅依赖 `0600` 文件权限。
-- API 不返回密钥，界面只显示 `hasKey`。
+- API 不返回密钥，界面只显示 `hasKey`；配置快照、健康检查与模型列表同样不返回密钥。
+- 配置写入只接受本机回环地址，非回环请求被拒绝。
 - 事件日志中的参数预览与输出摘要会做凭据脱敏，但命令主动打印的敏感内容仍可能进入原始工具输出；不要把含密钥的目录交给 Agent。
 
 ### 部署定位

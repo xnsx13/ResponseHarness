@@ -1,4 +1,17 @@
 import { z } from "zod";
+import {
+  agentConfigInputSchema,
+  promptConfigInputSchema,
+  toolConfigInputSchema,
+  workflowConfigInputSchema
+} from "@response-harness/core";
+
+export {
+  agentConfigInputSchema,
+  promptConfigInputSchema,
+  toolConfigInputSchema,
+  workflowConfigInputSchema
+};
 
 export const workspaceIdSchema = z
   .string()
@@ -23,6 +36,7 @@ export const createTaskSchema = z
     workspaceId: workspaceIdSchema,
     prompt: z.string().min(1).max(12_000),
     modelId: z.string().min(1).max(200).optional(),
+    agentId: z.string().min(1).max(200).optional(),
     options: z
       .object({
         maxSteps: z.number().int().min(1).max(100).optional(),
@@ -57,12 +71,24 @@ export const upsertModelSchema = z
     apiKey: z.string().max(500).optional(),
     temperature: z.number().min(0).max(2).optional(),
     timeoutMs: z.number().int().min(1_000).max(600_000).optional(),
+    enabled: z.boolean().optional(),
+    capabilities: z.array(z.string().min(1).max(100)).max(20).optional(),
+    maxRetries: z.number().int().min(0).max(5).optional(),
+    topP: z.number().min(0).max(1).optional(),
+    maxOutputTokens: z.number().int().min(1).max(100_000).optional(),
     isDefault: z.boolean().optional()
   })
   .strict();
 
 export const updateSettingsSchema = z
   .object({ toolPolicy: z.enum(["allow", "ask", "deny"]) })
+  .strict();
+
+export const configValidateSchema = z
+  .object({
+    section: z.enum(["prompt", "agent", "tool", "workflow"]),
+    value: z.unknown()
+  })
   .strict();
 
 export const writeFileSchema = z

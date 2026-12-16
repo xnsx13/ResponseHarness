@@ -16,6 +16,8 @@ export interface OpenAICompatibleOptions {
   apiKey?: string;
   timeoutMs?: number;
   temperature?: number;
+  topP?: number;
+  maxOutputTokens?: number;
   /** Injection point for tests. */
   fetchImpl?: typeof fetch;
 }
@@ -253,6 +255,8 @@ export class OpenAICompatibleProvider implements ModelProvider {
   private readonly apiKey: string;
   private readonly timeoutMs: number;
   private readonly temperature: number;
+  private readonly topP: number | undefined;
+  private readonly maxOutputTokens: number | undefined;
   private readonly fetchImpl: typeof fetch;
 
   constructor(options: OpenAICompatibleOptions) {
@@ -281,6 +285,8 @@ export class OpenAICompatibleProvider implements ModelProvider {
     this.apiKey = options.apiKey?.trim() ?? "";
     this.timeoutMs = options.timeoutMs ?? 60_000;
     this.temperature = options.temperature ?? 0.2;
+    this.topP = options.topP;
+    this.maxOutputTokens = options.maxOutputTokens;
     this.fetchImpl = options.fetchImpl ?? fetch;
   }
 
@@ -454,6 +460,8 @@ export class OpenAICompatibleProvider implements ModelProvider {
           messages: request.messages,
           ...(request.tools.length > 0 ? { tools: request.tools, tool_choice: "auto" } : {}),
           temperature: this.temperature,
+          ...(this.topP === undefined ? {} : { top_p: this.topP }),
+          ...(this.maxOutputTokens === undefined ? {} : { max_tokens: this.maxOutputTokens }),
           ...(stream ? { stream: true, stream_options: { include_usage: true } } : {})
         }),
         signal
