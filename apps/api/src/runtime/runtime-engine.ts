@@ -1,5 +1,6 @@
 import {
   Agent,
+  AgentPausedSignal,
   errorInfo,
   HarnessError,
   redactSecrets,
@@ -52,7 +53,6 @@ interface ActiveTask {
   ready: Promise<void>;
   resolveReady: () => void;
   pauseRequested: boolean;
-  resumeWaiters: Set<() => void>;
   deadline: TaskDeadline;
   modelInfo: UsageModelInfo | null;
   lastProgress: RuntimeProgress | null;
@@ -61,7 +61,10 @@ interface ActiveTask {
   detached: boolean;
 }
 
-/** Wall-clock deadline that pauses while the task is paused; active time still counts fully. */
+/**
+ * Wall-clock deadline for one active execution segment. Paused time is excluded
+ * by creating a new deadline from the checkpoint's activeElapsedMs on resume.
+ */
 class TaskDeadline {
   private readonly controller = new AbortController();
   private timer: NodeJS.Timeout | null = null;
@@ -82,22 +85,6 @@ class TaskDeadline {
     this.running = true;
     this.startedAt = Date.now();
     this.arm();
-  }
-
-  pause(): void {
-    if (!this.running) return;
-    this.clear();
-    this.remainingMs -= Date.now() - this.startedAt;
-    this.running = false;
-    if (this.remainingMs <= 0) {
-      this.remainingMs = 0;
-      this.abort();
-    }
-  }
-
-  resume(): void {
-    if (this.controller.signal.aborted || this.running) return;
-    this.start();
   }
 
   abort(): void {
@@ -230,6 +217,7 @@ function progressFor(
  */
 export class RuntimeEngine {
   private readonly active = new Map<string, ActiveTask>();
+  private readonly lifecycleLocks = new Map<string, Promise<void>>();
   private readonly terminalizing = new Set<string>();
   private readonly resuming = new Set<string>();
   private readonly checkpoints: CheckpointStore;
@@ -273,33 +261,43 @@ export class RuntimeEngine {
   }
 
   async pauseTask(taskId: string): Promise<TaskInfo> {
-    const task = this.requireTask(taskId);
-    const entry = this.active.get(taskId);
-    if (!entry || task.state !== "running" || this.terminalizing.has(taskId)) {
-      throw new HarnessError(
-        "task_invalid_state",
-        `Task cannot be paused from state "${task.state}".`
-      );
-    }
-    if (entry.pauseRequested) {
-      throw new HarnessError("task_invalid_state", "The task is already pausing.");
-    }
-    entry.pauseRequested = true;
-    await this.deps.store.updateTask(taskId, { pauseRequested: true });
-    if (
-      !this.active.has(taskId) ||
-      this.terminalizing.has(taskId) ||
-      this.requireTask(taskId).state !== "running"
-    ) {
-      entry.pauseRequested = false;
-      throw new HarnessError(
-        "task_invalid_state",
-        `Task cannot be paused from state "${this.requireTask(taskId).state}".`
-      );
-    }
-    await this.setState(taskId, "pausing");
-    this.fireLog(taskId, "info", "Pause requested; waiting for the next safe boundary.");
-    return this.requireTask(taskId);
+    // Serialize the running -> pausing transition with the boundary pause flow
+    // and finish(). Without this lock the Agent could reach onBoundary while
+    // store.updateTask is still pending, enter `paused`, and make this call
+    // report task_invalid_state even though its own pause succeeded.
+    return this.withTaskLock(taskId, async () => {
+      const task = this.requireTask(taskId);
+      const entry = this.active.get(taskId);
+      if (!entry || task.state !== "running" || this.terminalizing.has(taskId)) {
+        throw new HarnessError(
+          "task_invalid_state",
+          `Task cannot be paused from state "${task.state}".`
+        );
+      }
+      if (entry.pauseRequested) {
+        throw new HarnessError("task_invalid_state", "The task is already pausing.");
+      }
+      entry.pauseRequested = true;
+      try {
+        await this.setState(taskId, "pausing", { pauseRequested: true });
+      } catch (error) {
+        entry.pauseRequested = false;
+        throw error;
+      }
+      if (
+        this.terminalizing.has(taskId) ||
+        !this.active.has(taskId) ||
+        this.requireTask(taskId).state !== "pausing"
+      ) {
+        entry.pauseRequested = false;
+        throw new HarnessError(
+          "task_invalid_state",
+          `Task cannot be paused from state "${this.requireTask(taskId).state}".`
+        );
+      }
+      this.fireLog(taskId, "info", "Pause requested; waiting for the next safe boundary.");
+      return this.requireTask(taskId);
+    });
   }
 
   async resumeTask(taskId: string): Promise<TaskInfo> {
@@ -315,12 +313,20 @@ export class RuntimeEngine {
     }
     this.resuming.add(taskId);
     try {
-      const entry = this.active.get(taskId);
-      if (entry) {
-        await this.resumeActiveTask(task, entry);
-        return this.requireTask(taskId);
-      }
+      // A pause boundary may flip the task to `paused` just before the old
+      // execution unwinds. Wait for that cleanup, then always rebuild the
+      // execution context from the checkpoint so the latest Prompt/model/tools
+      // configuration is used on resume.
+      const previous = this.active.get(taskId);
+      if (previous) await previous.done;
 
+      const current = this.requireTask(taskId);
+      if (current.state !== "paused") {
+        throw new HarnessError(
+          "task_invalid_state",
+          `Task cannot be resumed from state "${current.state}".`
+        );
+      }
       const checkpoint = await this.checkpoints.load(taskId);
       if (!checkpoint) {
         throw new HarnessError(
@@ -330,11 +336,11 @@ export class RuntimeEngine {
       }
       const remainingMs = Math.max(
         1,
-        task.budget.maxWallClockMs - checkpoint.agent.activeElapsedMs
+        current.budget.maxWallClockMs - checkpoint.agent.activeElapsedMs
       );
       const resumed = this.createEntry(remainingMs);
       resumed.lastProgress = { ...checkpoint.progress };
-      this.launch(task, resumed, checkpoint);
+      this.launch(current, resumed, checkpoint);
       await resumed.ready;
       return this.requireTask(taskId);
     } finally {
@@ -343,30 +349,49 @@ export class RuntimeEngine {
   }
 
   async cancelTask(taskId: string): Promise<{ cancelled: boolean; state: TaskState }> {
-    const task = this.requireTask(taskId);
-    const entry = this.active.get(taskId);
-    if (entry && ACTIVE_TASK_STATES.has(task.state)) {
-      this.requestCancel(entry);
-      await entry.done;
-      return { cancelled: true, state: this.requireTask(taskId).state };
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const task = this.requireTask(taskId);
+      const entry = this.active.get(taskId);
+      if (entry) {
+        if (task.state === "paused") {
+          // Pause teardown is still unwinding; wait for it before deciding.
+          await entry.done;
+          continue;
+        }
+        if (!ACTIVE_TASK_STATES.has(task.state)) {
+          return { cancelled: false, state: task.state };
+        }
+        this.requestCancel(entry);
+        await entry.done;
+        return { cancelled: true, state: this.requireTask(taskId).state };
+      }
+      if (ACTIVE_TASK_STATES.has(task.state)) {
+        const wasPaused = task.state === "paused";
+        await this.checkpoints.remove(taskId).catch(() => undefined);
+        await this.log(
+          taskId,
+          "info",
+          wasPaused ? "Task cancelled while paused." : "Task cancelled before execution."
+        );
+        await this.finish(taskId, {
+          status: "cancelled",
+          answer: "",
+          stopReason: "Stopped: the task was cancelled.",
+          usage: ZERO_USAGE,
+          usageStats: emptyUsageStats(),
+          steps: 0,
+          toolCalls: 0,
+          modelRequests: 0,
+          durationMs: 0
+        });
+        return { cancelled: true, state: this.requireTask(taskId).state };
+      }
+      return { cancelled: false, state: task.state };
     }
-    if (ACTIVE_TASK_STATES.has(task.state)) {
-      await this.checkpoints.remove(taskId).catch(() => undefined);
-      await this.log(taskId, "info", "Task cancelled before execution.");
-      await this.finish(taskId, {
-        status: "cancelled",
-        answer: "",
-        stopReason: "Stopped: the task was cancelled.",
-        usage: ZERO_USAGE,
-        usageStats: emptyUsageStats(),
-        steps: 0,
-        toolCalls: 0,
-        modelRequests: 0,
-        durationMs: 0
-      });
-      return { cancelled: true, state: this.requireTask(taskId).state };
-    }
-    return { cancelled: false, state: task.state };
+    throw new HarnessError(
+      "task_invalid_state",
+      "The task is changing state; retry the cancellation."
+    );
   }
 
   /** Legacy helper kept for callers that only need to signal cancellation. */
@@ -395,16 +420,12 @@ export class RuntimeEngine {
         entry.detached = true;
         entry.deadline.dispose();
         entry.controller.abort();
-        for (const resolve of [...entry.resumeWaiters]) resolve();
-        entry.resumeWaiters.clear();
         continue;
       }
       entry.controller.abort();
       entry.deadline.dispose();
       for (const resolve of [...entry.approvals.values()]) resolve({ value: "cancelled" });
       entry.approvals.clear();
-      for (const resolve of [...entry.resumeWaiters]) resolve();
-      entry.resumeWaiters.clear();
     }
     await Promise.allSettled(entries.map(([, entry]) => entry.done));
   }
@@ -439,6 +460,21 @@ export class RuntimeEngine {
     return task;
   }
 
+  /** Serializes state-changing task operations per task id (pause, boundary pause, finish). */
+  private withTaskLock<T>(taskId: string, operation: () => Promise<T>): Promise<T> {
+    const previous = this.lifecycleLocks.get(taskId) ?? Promise.resolve();
+    const run = previous.then(operation, operation);
+    const settled = run.then(
+      () => undefined,
+      () => undefined
+    );
+    this.lifecycleLocks.set(taskId, settled);
+    void settled.then(() => {
+      if (this.lifecycleLocks.get(taskId) === settled) this.lifecycleLocks.delete(taskId);
+    });
+    return run;
+  }
+
   private createEntry(remainingMs: number): ActiveTask {
     let resolveReady = (): void => {};
     const ready = new Promise<void>((resolve) => {
@@ -451,7 +487,6 @@ export class RuntimeEngine {
       ready,
       resolveReady,
       pauseRequested: false,
-      resumeWaiters: new Set(),
       deadline: new TaskDeadline(remainingMs),
       modelInfo: null,
       lastProgress: null,
@@ -463,7 +498,7 @@ export class RuntimeEngine {
   private launch(task: TaskInfo, entry: ActiveTask, checkpoint?: TaskCheckpoint): void {
     this.active.set(task.id, entry);
     entry.done = this.runTask(task, entry, checkpoint).finally(() => {
-      this.active.delete(task.id);
+      if (this.active.get(task.id) === entry) this.active.delete(task.id);
       entry.deadline.dispose();
       for (const resolve of [...entry.approvals.values()]) resolve({ value: "cancelled" });
       entry.approvals.clear();
@@ -477,8 +512,6 @@ export class RuntimeEngine {
     entry.controller.abort();
     for (const resolve of [...entry.approvals.values()]) resolve({ value: "cancelled" });
     entry.approvals.clear();
-    for (const resolve of [...entry.resumeWaiters]) resolve();
-    entry.resumeWaiters.clear();
   }
 
   private record(
@@ -576,17 +609,19 @@ export class RuntimeEngine {
     const state = summary.status as TaskState;
     this.terminalizing.add(taskId);
     try {
-      // Both events are appended before the stored state changes, so a client
-      // that observes a terminal state can always fold the full event log.
-      await this.record(taskId, "task.state", { state });
-      await this.record(taskId, "task.finished", summary);
-      await this.checkpoints.remove(taskId).catch((error: unknown) => {
-        console.error(`[harness] failed to remove checkpoint for task ${taskId}`, error);
-      });
-      await this.deps.store.updateTask(taskId, {
-        state,
-        finishedAt: Date.now(),
-        pauseRequested: false
+      await this.withTaskLock(taskId, async () => {
+        // Both events are appended before the stored state changes, so a client
+        // that observes a terminal state can always fold the full event log.
+        await this.record(taskId, "task.state", { state });
+        await this.record(taskId, "task.finished", summary);
+        await this.checkpoints.remove(taskId).catch((error: unknown) => {
+          console.error(`[harness] failed to remove checkpoint for task ${taskId}`, error);
+        });
+        await this.deps.store.updateTask(taskId, {
+          state,
+          finishedAt: Date.now(),
+          pauseRequested: false
+        });
       });
     } finally {
       this.terminalizing.delete(taskId);
@@ -641,30 +676,11 @@ export class RuntimeEngine {
     }
   }
 
-  private async resumeActiveTask(task: TaskInfo, entry: ActiveTask): Promise<void> {
-    const now = Date.now();
-    const progress: RuntimeProgress = {
-      ...(entry.lastProgress ??
-        progressFor(task, "model", { steps: 0, toolCalls: 0, modelRequests: 0 })),
-      phase: "model",
-      message: "Task resumed.",
-      updatedAt: now
-    };
-    entry.lastProgress = progress;
-    entry.pauseRequested = false;
-    await this.setState(task.id, "running", { pauseRequested: false, resumedAt: now });
-    await this.record(task.id, "task.resumed", { progress, resumedAt: now });
-    await this.log(task.id, "info", "Task resumed.");
-    entry.deadline.resume();
-    for (const resolve of [...entry.resumeWaiters]) resolve();
-    entry.resumeWaiters.clear();
-  }
-
   private async onBoundary(
     task: TaskInfo,
     entry: ActiveTask,
     state: AgentCheckpointState
-  ): Promise<void> {
+  ): Promise<"paused" | void> {
     if (entry.controller.signal.aborted) return;
     const modelInfo: UsageModelInfo = entry.modelInfo ?? {
       modelId: task.modelId,
@@ -677,54 +693,56 @@ export class RuntimeEngine {
     entry.lastProgressAt = progress.updatedAt;
     await this.record(task.id, "task.progress", { progress });
     await this.record(task.id, "usage.updated", { usageStats: usage });
-
-    if (!entry.pauseRequested) return;
-    entry.pauseRequested = false;
     if (entry.controller.signal.aborted) return;
 
-    const savedAt = Date.now();
-    const pausedProgress: RuntimeProgress = {
-      ...progress,
-      phase: "paused",
-      message: "Task paused at a safe boundary.",
-      updatedAt: savedAt
-    };
-    const checkpoint: TaskCheckpoint = {
-      version: 1,
-      taskId: task.id,
-      savedAt,
-      state: "paused",
-      agent: sanitizeCheckpointState(state),
-      progress: pausedProgress,
-      usage
-    };
-    await this.checkpoints.save(task.id, checkpoint);
-    await this.record(task.id, "task.checkpoint", {
-      savedAt,
-      steps: state.steps,
-      toolCalls: state.toolCalls,
-      modelRequests: state.modelRequests
-    });
-    // Append both events before the stored state flips to paused so a client
-    // that observes `paused` can already fold the paused progress.
-    await this.record(task.id, "task.state", { state: "paused" });
-    await this.record(task.id, "task.paused", { progress: pausedProgress, savedAt });
-    await this.log(task.id, "info", "Task paused and checkpoint saved.");
-    await this.deps.store.updateTask(task.id, {
-      state: "paused",
-      pauseRequested: false,
-      pausedAt: savedAt
-    });
-    entry.deadline.pause();
-
-    if (entry.controller.signal.aborted) return;
-    await new Promise<void>((resolve) => {
-      entry.resumeWaiters.add(resolve);
-      if (entry.controller.signal.aborted) {
-        entry.resumeWaiters.delete(resolve);
-        resolve();
+    let paused = false;
+    await this.withTaskLock(task.id, async () => {
+      if (!entry.pauseRequested || entry.controller.signal.aborted) return;
+      const current = this.deps.store.getTask(task.id);
+      if (!current || TERMINAL_TASK_STATES.has(current.state) || this.terminalizing.has(task.id)) {
+        entry.pauseRequested = false;
+        return;
       }
+      entry.pauseRequested = false;
+
+      const savedAt = Date.now();
+      const pausedProgress: RuntimeProgress = {
+        ...progress,
+        phase: "paused",
+        message: "Task paused at a safe boundary.",
+        updatedAt: savedAt
+      };
+      const checkpoint: TaskCheckpoint = {
+        version: 1,
+        taskId: task.id,
+        savedAt,
+        state: "paused",
+        agent: sanitizeCheckpointState(state),
+        progress: pausedProgress,
+        usage
+      };
+      await this.checkpoints.save(task.id, checkpoint);
+      await this.record(task.id, "task.checkpoint", {
+        savedAt,
+        steps: state.steps,
+        toolCalls: state.toolCalls,
+        modelRequests: state.modelRequests
+      });
+      // Append both events before the stored state flips to paused so a client
+      // that observes `paused` can already fold the paused progress.
+      await this.record(task.id, "task.state", { state: "paused" });
+      await this.record(task.id, "task.paused", { progress: pausedProgress, savedAt });
+      await this.log(task.id, "info", "Task paused and checkpoint saved.");
+      await this.deps.store.updateTask(task.id, {
+        state: "paused",
+        pauseRequested: false,
+        pausedAt: savedAt
+      });
+      paused = true;
     });
+    // Returning "paused" makes Agent.run stop at this safe boundary; the
+    // runtime later resumes by rebuilding the context from the checkpoint.
+    return paused ? "paused" : undefined;
   }
 
   private async runTask(
@@ -738,6 +756,7 @@ export class RuntimeEngine {
       providerKind: "unknown",
       model: ""
     };
+    let pausedExit = false;
 
     try {
       if (checkpoint) {
@@ -877,6 +896,10 @@ export class RuntimeEngine {
     } catch (error) {
       entry.resolveReady();
       if (entry.detached) return;
+      if (error instanceof AgentPausedSignal) {
+        pausedExit = true;
+        return;
+      }
       const cancelled = entry.controller.signal.aborted;
       const status: TaskState = cancelled ? "cancelled" : "failed";
       const usageStats = emptyUsageStats();
@@ -913,7 +936,8 @@ export class RuntimeEngine {
       });
     } finally {
       entry.resolveReady();
-      if (!entry.detached) {
+      entry.deadline.dispose();
+      if (!entry.detached && !pausedExit) {
         await this.checkpoints.remove(task.id).catch(() => undefined);
       }
     }

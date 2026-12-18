@@ -54,7 +54,7 @@
 
 `packages/core/src/agent.ts`：
 
-- 新增可选 `initialState`、`onBoundary`、`deadlineSignal`；
+- 新增可选 `initialState`、`onBoundary`、`deadlineSignal` 与 `AgentPausedSignal`；恢复时丢弃检查点中的旧 system message，注入当前 `systemPrompt`；
 - 轮次边界快照包含消息、计数、用量、工具记录、变更、回答、结束原因与活动用时；
 - 暂停感知的墙钟信号与恢复时的预算/Tool 上下文恢复；
 - 未传入新选项时保持原有运行行为完全一致。
@@ -82,11 +82,11 @@
 `RuntimeEngine` 行为：
 
 - `start` / `startTask`：`queued` → `running`，事件 `task.started`、`task.progress`、`task.log`；
-- `pauseTask`：仅 `running` 可请求，进入 `pausing`；轮次边界保存检查点后进入 `paused`；
-- `resumeTask`：本进程内唤醒暂停门；进程重启后从检查点恢复并重新构建执行上下文；
+- `pauseTask`：仅 `running` 可请求；在每任务生命周期锁内持久化 `pausing` 后返回；轮次边界在同一把锁内保存检查点并进入 `paused`，旧 Agent 运行以内部暂停信号安全退出；
+- `resumeTask`：等待旧暂停执行清理完成后，从检查点恢复并按当前配置重新构建执行上下文与 Agent（同进程与重启后一致）；
 - `cancelTask`：活动任务取消并等待结束；排队/暂停但非活动任务显式关闭；`paused` 删除检查点；
 - `recoverInterrupted`：保留 `paused` 与 `queued`，将中断的 `running`/`waiting_approval`/`pausing` 以 `cancelled` 关闭；
-- `shutdown`：活动任务中止；`paused` 任务分离保留检查点与 `paused` 状态；
+- `shutdown`：运行中的活动任务中止；`paused` 任务保留检查点与 `paused` 状态；
 - 检查点写入前对消息、工具调用参数、记录与变更应用 `redactSecrets`；
 - 墙钟预算使用暂停感知的 `TaskDeadline`，暂停时间不计入预算；
 - `task.finished` 错误消息与 `task.log` 在写入前脱敏。
@@ -171,7 +171,7 @@ pnpm build
 
 结果：
 
-- 测试：**15 个文件，250 项：249 通过、1 跳过**（原有 14 个文件 232 项全部通过；新增 `tests/runtime.test.ts` 18 项全部通过）；
+- 测试：**15 个文件，254 项：253 通过、1 跳过**（原有 14 个文件 232 项全部通过；`tests/runtime.test.ts` 20 项、`tests/agent.test.ts` 29 项全部通过）；
 - 新增 Runtime 测试覆盖：
   - `autoStart=false` + `/start`、非法状态迁移 409、`waiting_approval` 拒绝暂停且审批仍可用；
   - 轮次边界暂停、检查点文件内容、恢复后不重复模型请求/工具调用、检查点删除；
@@ -182,7 +182,10 @@ pnpm build
   - `ProviderGateway` 超时/取消/未知错误/流式取消与透传；
   - 工具结果标准化、注册表包装保留校验；
   - 生命周期迁移表；
-  - `CheckpointStore` 往返、损坏 JSON、任务错属与路径逃逸。
+  - `CheckpointStore` 往返、损坏 JSON、任务错属与路径逃逸；
+  - 验收前修订新增：暂停状态写入较慢时与边界暂停的确定性并发测试（断言 200 `pausing`、状态事件顺序、检查点保留、再次暂停 409 不破坏状态）；
+  - 验收前修订新增：Agent 恢复时用当前 `systemPrompt` 替换检查点旧 system message；暂停期间更新 Prompt 后恢复，第二次模型请求使用新 Prompt 且保留脱敏历史；
+  - 验收前修订新增：`onBoundary` 返回 `paused` 时 Agent 以 `AgentPausedSignal` 安全停止。
 - `pnpm typecheck`：通过；
 - `pnpm format:check`：通过；
 - `pnpm build`：通过；
@@ -220,7 +223,7 @@ CI 结果：
 | 统一事件系统 | 完成 | 7 个新事件，持久化与 SSE 分发，向后兼容旧事件 |
 | 实时进度与执行日志 | 完成 | 近似进度（带节流）、结构化脱敏日志、UI 展示 |
 | 任务异常恢复与超时处理 | 完成 | 暂停/排队保留、运行中取消、损坏检查点报错、暂停感知墙钟超时 |
-| 完整测试与安全回归 | 完成（本地 + CI） | 本地 250 项（249 通过/1 跳过）；实现提交 CI run 50317516377 success |
+| 完整测试与安全回归 | 完成（本地 + CI） | 本地 254 项（253 通过/1 跳过）；预验收修订前实现提交 CI run 50317516377 success；修订提交 CI 见第 8 节 |
 | 安全边界 | 完成 | Phase 3 边界与 Stage 1 配置中心保持不变 |
 | PR / CI / 负责人验收 | PR 与实现提交 CI 完成；验收待进行 | PR #4 已创建（OPEN）；实现提交 CI success；未合并，等待负责人审查与验收 |
 
@@ -228,7 +231,7 @@ CI 结果：
 
 - 暂停是协同式的，只在每轮模型请求前生效；运行中的模型/工具调用不会被打断，用户点击暂停后需等待当前轮次结束。
 - `waiting_approval` 状态拒绝暂停，避免审批与检查点状态不一致。
-- 恢复时按当前配置构建模型、Prompt 与工具；若暂停期间配置变化，历史消息来自检查点而工具/模型来自新配置。
+- 恢复时等待旧暂停执行清理，随后从检查点重建执行上下文，并使用恢复时的当前配置（模型、Prompt、工具与策略）。检查点保留暂停时的消息历史（含当时 system message 作为历史快照，已脱敏）；Agent 恢复时丢弃所有旧 system message，以当前配置渲染的 `systemPrompt` 作为唯一 system message，保留其余 user/assistant/tool 历史。暂停期间修改 Prompt 会在恢复后的模型请求中生效。
 - 检查点只适用于单进程本地运行时；同一进程内已防止并发启动/恢复同一任务，但不支持多实例共享数据目录并发执行。
 - 进度百分比是预算消耗的近似值，并非真实剩余工作量估计。
 - 检查点与恢复消息中的密钥模式会被替换为 `[redacted]`，恢复后模型看到的是脱敏历史；这是有意的安全取舍。
@@ -236,7 +239,35 @@ CI 结果：
 - 真实 DeepSeek 端到端、UI 浏览器自动化 E2E 未验证；不会把未验证项标记为通过。
 - `docs/MASTER_REQUIREMENTS_MATRIX.md` 尚未按 Stage 2 重算；按既有流程在合并与验收后再同步，避免把未合并分支计为 `main` 现状。
 
-## 8. 下一步
+## 8. 验收前专项修订记录（2026-12-18）
+
+### 8.1 问题一：pauseTask 并发竞态
+
+- 原因：`pauseTask` 设置 `entry.pauseRequested = true` 后等待 `store.updateTask`，Agent 可在该写入完成前到达 `onBoundary`；边界流程会先保存检查点并把任务切到 `paused`，随后 `pauseTask` 检查到状态不再是 `running` 而返回 `task_invalid_state`（409）。反向时序下，`pauseTask` 稍后写入的 `pausing` 还可能覆盖 `paused`。
+- 修复：新增每任务生命周期锁 `withTaskLock`，串行化 `pauseTask`、边界暂停流程与 `finish`；`pauseTask` 在锁内完成 `running -> pausing`（含 `pauseRequested` 持久化）后释放；边界暂停取得同一把锁后才保存检查点并切换 `paused`；`finish` 先设置 `terminalizing` 并在锁内落终态，暂停请求若遇到终态返回 409 且不会覆盖终态。`paused` 任务不再保留活动执行：边界暂停后旧 Agent 运行以内部 `AgentPausedSignal` 安全退出，恢复统一从检查点重建。
+- 测试：`tests/runtime.test.ts` 新增确定性并发用例，通过拦截 `Store.prototype.updateTask` 延迟 `pauseRequested` 写入，同时释放 Agent 完成当前轮次并到达 `onBoundary`；断言暂停 API 返回 200/`pausing`、状态事件顺序为 `running -> pausing -> paused`、检查点保留，再次对已暂停任务调用 `/pause` 仍返回 409 且不破坏暂停状态与检查点，随后可正常恢复完成。
+
+### 8.2 问题二：恢复任务时 Prompt 是否真正使用最新配置
+
+- 原因：`checkpoint.agent.messages` 包含暂停时的 system message；`Agent.run()` 在传入 `initialState` 时直接恢复全部 messages，新构建的 `systemPrompt` 只影响无检查点的首次运行。此外，原实现同进程恢复只是唤醒暂停门，复用旧 Agent，只有重启恢复才重建上下文。
+- 修复（产品目标：恢复使用当前 Prompt）：
+  - `Agent.run()` 使用 `initialState` 时丢弃其中所有 `role: "system"` 消息，将当前构造的 `systemPrompt` 作为唯一 system message，保留其余 `user`/`assistant`/`tool` 历史与计数/用量/工具记录/变更；
+  - 边界暂停后旧 Agent 运行安全退出，不保留活动执行；`resumeTask` 等待旧执行清理完成后，无论同进程还是重启都从检查点加载并按当前配置重新解析模型、Agent/Prompt、工具注册表、系统提示词与策略，再启动新的 Agent 运行；
+  - `sanitizeCheckpointState()` 保持对消息（含 system message）、工具调用参数、工具记录与变更的脱敏；检查点中的旧 system message 仅作为历史快照保留，不发送给模型；
+  - 架构文档 `STAGE2_RUNTIME_ARCHITECTURE.md` 与本报告已同步修正为一致描述。
+- 测试：
+  - `tests/agent.test.ts` 新增：带旧 system message 的 `initialState` 恢复时只发送当前 `systemPrompt`，其余历史保留；`onBoundary` 返回 `paused` 时以 `AgentPausedSignal` 停止且不调用模型；
+  - `tests/runtime.test.ts` 新增集成测试：暂停后修改 Prompt 为 V2 再恢复，检查点文件仍保存 V1 system message 快照，第二次模型请求的唯一 system message 为 V2、历史 user/tool 消息保留且不包含 V1。
+
+### 8.3 本地验证（修订后）
+
+- `pnpm test`：15 个文件，254 项，**253 通过、1 跳过**；
+- `pnpm typecheck`：通过；
+- `pnpm format:check`：通过；
+- `pnpm build`：通过；
+- 修订提交与 Windows CI 运行证据：待本轮修订提交推送后回填并复核。
+
+## 9. 下一步
 
 1. 等待 PR 文档提交的 CI 结果与负责人审查、验收（PR #4 未合并）；
 2. 验收通过并合并后，按既有流程同步 `docs/MASTER_REQUIREMENTS_MATRIX.md` 与 README 状态（不提前计入 `main`）；

@@ -51,6 +51,14 @@ const TASK_STOP_MESSAGES = {
   cancelled: "Stopped: the task was cancelled."
 } as const;
 
+/** Internal control signal: the runtime paused the task at a safe boundary. */
+export class AgentPausedSignal extends Error {
+  constructor() {
+    super("Agent paused at a safe boundary.");
+    this.name = "AgentPausedSignal";
+  }
+}
+
 export interface AgentOptions {
   provider: ModelProvider;
   tools: ToolRegistry;
@@ -72,10 +80,14 @@ export interface AgentRunOptions {
   toolPolicy?: ToolPolicy;
   autoApprovedTools?: readonly string[];
   onAutoApprove?: (toolName: string) => void;
-  /** Restored state from a checkpoint; messages already include the original prompt. */
+  /** Restored state from a checkpoint; all system messages are replaced by this agent's systemPrompt. */
   initialState?: AgentCheckpointState;
-  /** Called at round boundaries (before each model request) so the runtime can checkpoint/pause. */
-  onBoundary?: (state: AgentCheckpointState) => Promise<void> | void;
+  /**
+   * Called at round boundaries (before each model request) so the runtime can
+   * checkpoint/pause. Returning "paused" stops this agent run without producing
+   * a terminal task result; the runtime resumes later from the checkpoint.
+   */
+  onBoundary?: (state: AgentCheckpointState) => Promise<void | "paused"> | void | "paused";
   /** Pause-aware wall-clock signal supplied by the runtime; defaults to AbortSignal.timeout. */
   deadlineSignal?: AbortSignal;
 }
@@ -226,7 +238,14 @@ export class Agent {
     let finishReason: FinishReason = initialState?.finishReason ?? null;
     let usageReportedRequests = initialState?.usageReportedRequests ?? 0;
     const messages: ChatMessage[] = initialState
-      ? structuredClone(initialState.messages)
+      ? [
+          // The checkpoint keeps the system message used at pause time as
+          // history, but a resumed task always runs with the current Prompt
+          // rendered by the runtime. Drop stale system messages and keep the
+          // user/assistant/tool history intact.
+          { role: "system", content: this.systemPrompt },
+          ...structuredClone(initialState.messages).filter((message) => message.role !== "system")
+        ]
       : [
           { role: "system", content: this.systemPrompt },
           { role: "user", content: prompt }
@@ -353,8 +372,10 @@ export class Agent {
 
       if (options.onBoundary) {
         try {
-          await options.onBoundary(snapshot());
+          const boundary = await options.onBoundary(snapshot());
+          if (boundary === "paused") throw new AgentPausedSignal();
         } catch (error) {
+          if (error instanceof AgentPausedSignal) throw error;
           const abortedAtBoundary = abortedStatus();
           if (abortedAtBoundary) {
             return result(abortedAtBoundary, {

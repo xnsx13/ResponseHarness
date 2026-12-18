@@ -9,6 +9,7 @@ import {
   loadSettings,
   normalizeToolExecutionResult,
   ProviderGateway,
+  Store,
   type ModelConfigRecord
 } from "@response-harness/api";
 import {
@@ -331,6 +332,178 @@ describe("pause, checkpoint and resume", () => {
     const raw = await fs.readFile(path.join(dataDir, "checkpoints", `${id}.json`), "utf8");
     expect(raw).not.toContain(secret);
     expect(raw).toContain("[redacted]");
+    await app.close();
+  });
+
+  it("does not return 409 when the boundary pause races with a slow pause state write", async () => {
+    const entered = deferred();
+    const release = deferred();
+    const provider = scriptedProvider(async (_request, index) => {
+      if (index === 0) {
+        entered.resolve();
+        await release.promise;
+        return assistantToolCalls([toolCall("call-1", "read_file", { path: "hello.ts" })]);
+      }
+      return assistantText("resumed after race");
+    });
+    const app = await makeApp({}, () => provider);
+    const originalUpdate = Store.prototype.updateTask;
+    let delayed = false;
+    const storeEntered = deferred();
+    const storeRelease = deferred();
+    const updateSpy = vi.spyOn(Store.prototype, "updateTask").mockImplementation(async function (
+      this: Store,
+      id: string,
+      patch: Partial<TaskInfo>
+    ): Promise<TaskInfo | undefined> {
+      if (!delayed && patch.pauseRequested === true) {
+        delayed = true;
+        storeEntered.resolve();
+        await storeRelease.promise;
+      }
+      return originalUpdate.call(this, id, patch);
+    });
+    try {
+      const created = await post(app, "/api/v1/tasks", {
+        workspaceId: "demo",
+        prompt: "slow pause write"
+      });
+      const id = (created.body as TaskInfo).id;
+      await entered.promise;
+      await waitForState(app, id, "running");
+
+      // Hold pauseTask inside store.updateTask({ pauseRequested: true }).
+      const pausePromise = app.inject({
+        method: "POST",
+        url: `/api/v1/tasks/${id}/pause`
+      });
+      await storeEntered.promise;
+
+      // Let the Agent finish its tool call and reach onBoundary while the
+      // pause state write is still pending.
+      release.resolve();
+      await new Promise((resolve) => setTimeout(resolve, 100));
+
+      // The task must still be running from the store's perspective; the
+      // boundary pause must wait for pauseTask's lifecycle lock.
+      expect((await taskDetail(app, id)).state).toBe("running");
+
+      storeRelease.resolve();
+      const pauseResponse = await pausePromise;
+      expect(pauseResponse.statusCode).toBe(200);
+      expect((pauseResponse.json() as TaskInfo).state).toBe("pausing");
+
+      const paused = await waitForState(app, id, "paused");
+      expect(paused.progress.phase).toBe("paused");
+      const checkpointFile = path.join(dataDir, "checkpoints", `${id}.json`);
+      await expect(fs.access(checkpointFile)).resolves.toBeUndefined();
+
+      const events = (await app.inject({ method: "GET", url: `/api/v1/tasks/${id}/log` })).json()
+        .events as TaskEvent[];
+      const states = events
+        .filter((event) => event.type === "task.state")
+        .map((event) => event.payload.state);
+      expect(states).toEqual(["running", "pausing", "paused"]);
+
+      // A new pause request on an already paused task is still rejected and
+      // must not corrupt the paused state or its checkpoint.
+      const secondPause = await post(app, `/api/v1/tasks/${id}/pause`);
+      expect(secondPause.status).toBe(409);
+      expect((secondPause.body as ApiErrorBody).error.code).toBe("task_invalid_state");
+      expect((await taskDetail(app, id)).state).toBe("paused");
+      await expect(fs.access(checkpointFile)).resolves.toBeUndefined();
+
+      const resumed = await post(app, `/api/v1/tasks/${id}/resume`);
+      expect(resumed.status).toBe(200);
+      const detail = await waitForFinish(app, id);
+      expect(detail.state).toBe("completed");
+      expect(detail.answer).toBe("resumed after race");
+    } finally {
+      updateSpy.mockRestore();
+      await app.close();
+    }
+  });
+
+  it("uses the latest Prompt when resuming while keeping the redacted history", async () => {
+    const entered = deferred();
+    const release = deferred();
+    const provider = scriptedProvider(async (_request, index) => {
+      if (index === 0) {
+        entered.resolve();
+        await release.promise;
+        return assistantToolCalls([toolCall("call-1", "read_file", { path: "hello.ts" })]);
+      }
+      return assistantText("done with new prompt");
+    });
+    const app = await makeApp({}, () => provider);
+
+    const promptResponse = await post(app, "/api/v1/config/prompts", {
+      name: "Resume prompt",
+      template: "V1 SYSTEM for {{task}}"
+    });
+    expect(promptResponse.status).toBe(201);
+    const promptId = (promptResponse.body as { id: string }).id;
+    const agentResponse = await post(app, "/api/v1/config/agents", {
+      name: "Resume agent",
+      promptId,
+      enabled: true
+    });
+    expect(agentResponse.status).toBe(201);
+    const agentId = (agentResponse.body as { id: string }).id;
+
+    const created = await post(app, "/api/v1/tasks", {
+      workspaceId: "demo",
+      prompt: "inspect hello",
+      agentId
+    });
+    const id = (created.body as TaskInfo).id;
+    await entered.promise;
+    await waitForState(app, id, "running");
+    const pause = await post(app, `/api/v1/tasks/${id}/pause`);
+    expect(pause.status).toBe(200);
+    release.resolve();
+    await waitForState(app, id, "paused");
+
+    const checkpointFile = path.join(dataDir, "checkpoints", `${id}.json`);
+    const before = JSON.parse(await fs.readFile(checkpointFile, "utf8")) as TaskCheckpoint;
+    expect(before.agent.messages[0]).toEqual({
+      role: "system",
+      content: "V1 SYSTEM for inspect hello"
+    });
+
+    const updated = await app.inject({
+      method: "PUT",
+      url: `/api/v1/config/prompts/${promptId}`,
+      payload: { name: "Resume prompt", template: "V2 SYSTEM for {{task}}" }
+    });
+    expect(updated.statusCode).toBe(200);
+
+    const resumed = await post(app, `/api/v1/tasks/${id}/resume`);
+    expect(resumed.status).toBe(200);
+    const detail = await waitForFinish(app, id);
+    expect(detail.state).toBe("completed");
+    expect(detail.answer).toBe("done with new prompt");
+    expect(provider.calls).toHaveLength(2);
+
+    const restoredMessages = provider.calls[1]?.messages ?? [];
+    expect(restoredMessages.filter((message) => message.role === "system")).toEqual([
+      { role: "system", content: "V2 SYSTEM for inspect hello" }
+    ]);
+    expect(restoredMessages[0]).toEqual({
+      role: "system",
+      content: "V2 SYSTEM for inspect hello"
+    });
+    expect(
+      restoredMessages.some(
+        (message) => message.role === "user" && message.content === "inspect hello"
+      )
+    ).toBe(true);
+    expect(
+      restoredMessages.some(
+        (message) => message.role === "tool" && message.tool_call_id === "call-1"
+      )
+    ).toBe(true);
+    expect(restoredMessages.some((message) => message.content?.includes("V1 SYSTEM"))).toBe(false);
     await app.close();
   });
 

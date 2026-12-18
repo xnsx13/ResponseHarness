@@ -62,8 +62,8 @@ API 行为：
 | --- | --- |
 | `POST /api/v1/tasks` | 默认 `autoStart=true`；`autoStart=false` 时仅创建 `queued` 任务 |
 | `POST /api/v1/tasks/:id/start` | 仅允许 `queued`，等待状态进入 `running` 后返回 |
-| `POST /api/v1/tasks/:id/pause` | 仅允许运行中的任务，立即进入 `pausing`，在下个轮次边界完成暂停 |
-| `POST /api/v1/tasks/:id/resume` | 仅允许 `paused`；本进程内唤醒暂停门，重启后从检查点重建运行 |
+| `POST /api/v1/tasks/:id/pause` | 仅允许运行中的任务；在生命周期锁内持久化 `pausing` 后返回，在下个轮次边界完成暂停 |
+| `POST /api/v1/tasks/:id/resume` | 仅允许 `paused`；等待旧暂停执行清理完成后，从检查点重建执行上下文并恢复（同进程与重启后一致） |
 | `POST /api/v1/tasks/:id/cancel` | 任意活动状态可取消；`paused` 取消会删除检查点 |
 | `POST /api/v1/tasks/:id/approvals` | 保持既有审批语义（L2 仍不可持久化 `allow_always`） |
 
@@ -71,14 +71,20 @@ API 行为：
 
 ## 4. 协同暂停、检查点与超时
 
-- Agent 在每轮模型请求前调用 `onBoundary(snapshot)`。暂停请求在**轮次边界**生效：当前模型响应与它请求的全部工具调用会先完成，再保存检查点并进入 `paused`，避免重复模型请求或重复工具副作用。
-- 暂停期间 Agent 停在边界，不发起模型或工具调用；`waiting_approval` 状态拒绝暂停请求。
-- 检查点包含：完整消息历史、步数/工具/模型请求计数、Token 用量、工具调用记录、文件变更、最终回答/结束原因、累计活动用时、进度与 `UsageStats`。
+- Agent 在每轮模型请求前调用 `onBoundary(snapshot)`。暂停请求在**轮次边界**生效：当前模型响应与它请求的全部工具调用会先完成，再在生命周期锁内保存检查点并进入 `paused`，随后当前 Agent 运行以内部 `AgentPausedSignal` 安全结束（不产生终态事件、不删除检查点），避免重复模型请求或重复工具副作用。因此 `paused` 任务不保留活动执行，只保留状态与检查点。
+- 每个任务的状态变更使用进程内生命周期锁（`withTaskLock`）串行化 `pauseTask`、边界暂停流程与 `finish`：
+  - `pauseTask` 在锁内检查 `running`、设置 `pauseRequested` 并持久化 `running -> pausing` 后释放锁；边界暂停只有在取得同一把锁后才保存检查点并切换 `paused`；
+  - 即使 `store.updateTask` 很慢、Agent 同时到达 `onBoundary`，边界暂停也会等待 `pausing` 写完，`pauseTask` 正常返回 `pausing`（HTTP 200），不会出现任务已进入 `paused` 却返回 `task_invalid_state`（409）的竞态；
+  - 若暂停请求与任务终态竞争，`finish` 先标记 `terminalizing`，`pauseTask` 在锁内检测到后返回 409 并撤销请求，不会覆盖终态；
+  - 对已经处于 `paused` 的任务再次调用 `/pause` 仍按非法迁移返回 409，且不会改动暂停状态或检查点；
+  - `waiting_approval` 状态拒绝暂停请求。
+- 检查点包含：完整消息历史（含暂停时的 system message 历史快照）、步数/工具/模型请求计数、Token 用量、工具调用记录、文件变更、最终回答/结束原因、累计活动用时、进度与 `UsageStats`。
 - 检查点先写临时文件再原子重命名到 `data/checkpoints/<taskId>.json`（权限 `0o600`），加载时校验 JSON 结构、版本和 `taskId`。
-- 写入检查点前对消息内容、工具调用参数、工具记录与变更内容应用 `redactSecrets`，避免密钥落盘到检查点。
+- 写入检查点前对消息内容（包括 system message）、工具调用参数、工具记录与变更内容应用 `redactSecrets`，避免密钥落盘到检查点；恢复时历史消息保持脱敏后的内容。
 - 任务正常终止或取消后删除检查点。
-- 墙钟预算使用 `TaskDeadline`（暂停感知）：暂停时停止计时并累加剩余时间，恢复时只对剩余活动时间重新计时；暂停时长不计入 `maxWallClockMs`。恢复后 `durationMs` 为各活动段之和。
-- 恢复时 Agent 从 `initialState` 继续：消息、计数、用量、工具记录与变更均恢复；`BudgetTracker` 计数与修改文件集合同步恢复；不会重发暂停前已完成的模型请求或工具调用。
+- 墙钟预算按活动执行段计时：暂停时当前执行段结束，恢复时根据 `checkpoint.agent.activeElapsedMs` 计算剩余活动预算并创建新的 `TaskDeadline`；暂停时长不计入 `maxWallClockMs`，恢复后 `durationMs` 为各活动段之和。
+- 恢复（同进程与重启后一致）：等待旧暂停执行清理完成后读取检查点，按**恢复时的当前配置**重新解析模型、Agent/Prompt、工具注册表、系统提示词与策略，并用 `initialState` 启动新的 Agent 运行。Agent.run 在恢复阶段丢弃检查点中的所有 `system` 消息，把当前配置重新渲染的 `systemPrompt` 作为唯一的 system message，同时保留脱敏后的 `user`/`assistant`/`tool` 历史；计数、用量、工具记录与变更由 `initialState` 恢复，`BudgetTracker` 计数与修改文件集合同步恢复；不会重发暂停前已完成的模型请求或工具调用。
+- 暂停期间修改 Prompt（更新 Prompt 配置，或调整该任务 Agent 的 Prompt 引用）后恢复：新执行上下文会使用最新 Prompt；检查点中旧的 system message 只作为历史快照保留，不会发送给模型。
 - 正常关闭（`app.close()` / `shutdown`）时：已 `paused` 的任务保留状态与检查点，不标记为取消；运行中的任务按原行为中止。
 
 异常恢复策略（`recoverInterrupted`，启动时执行）：
@@ -141,9 +147,9 @@ API 行为：
 
 ## 8. 已知限制
 
-- 暂停是协同式的，只在轮次边界生效：模型请求或工具执行中途请求暂停时，需要等当前轮次完成；`waiting_approval` 状态拒绝暂停。
+- 暂停是协同式的，只在轮次边界生效：模型请求或工具执行中途请求暂停时，需要等当前轮次完成；`waiting_approval` 状态拒绝暂停。边界暂停后旧 Agent 运行会安全退出，恢复总是从检查点重建上下文。
 - 检查点只支持单进程本地运行时；不支持多进程/多实例并发执行同一任务（同一进程内已阻止重复启动与重复恢复）。
-- 恢复使用当前配置（模型、Prompt、工具配置与策略）；若暂停期间配置改变，恢复时按新配置构建工具与 Provider，但消息历史来自检查点。
+- 恢复始终从检查点重建执行上下文，并使用恢复时的当前配置（模型、Prompt、工具配置与策略）。暂停期间修改 Prompt 会在恢复后的模型请求中生效；检查点中旧的 system message 仅作为历史快照保留，不会发送给模型，其余历史消息保留（脱敏后）。
 - 恢复时检查点内的消息与工具输出已按密钥规则脱敏，模型在恢复后看到的是脱敏后的历史。
 - 进度是近似值，不承诺剩余时间估计。
 - 真实 DeepSeek 端到端调用仍未验证（B14 阻塞）；无 UI 浏览器自动化 E2E。
