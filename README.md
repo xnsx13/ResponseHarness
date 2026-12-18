@@ -15,7 +15,7 @@ An independently implemented AI coding harness. V0.2 是**本机可信开发**�
 
 ## 功能状态
 
-已实现（Phase 1/2/3 已在 Windows 上验证；Stage 1 的最终状态以 PR CI 与负责人验收为准）：
+已实现并经 Windows CI 验证（Phase 1/2/3 与 Stage 1 已合并至 main）：
 
 - 桌面安装包、免安装版、首次启动、健康检查与静默卸载（GitHub Actions）
 - 统一配置中心：Prompt、Agent、Tool、Workflow、Model 可配置并校验
