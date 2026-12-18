@@ -190,6 +190,9 @@ export class Store {
     };
     for (const task of this.data.tasks) {
       if (task.agentId === undefined) task.agentId = null;
+      if (task.pauseRequested === undefined) task.pauseRequested = false;
+      if (task.pausedAt === undefined) task.pausedAt = null;
+      if (task.resumedAt === undefined) task.resumedAt = null;
     }
   }
 
@@ -281,7 +284,10 @@ export class Store {
       startedAt: null,
       finishedAt: null,
       budget: input.budget,
-      lastSeq: 0
+      lastSeq: 0,
+      pauseRequested: false,
+      pausedAt: null,
+      resumedAt: null
     };
     this.data.tasks.push(task);
     return task;

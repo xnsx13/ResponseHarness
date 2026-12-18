@@ -162,6 +162,12 @@ export const api = {
       `/api/v1/tasks/${encodeURIComponent(id)}/cancel`,
       { method: "POST" }
     ),
+  startTask: (id: string): Promise<TaskInfo> =>
+    request<TaskInfo>(`/api/v1/tasks/${encodeURIComponent(id)}/start`, { method: "POST" }),
+  pauseTask: (id: string): Promise<TaskInfo> =>
+    request<TaskInfo>(`/api/v1/tasks/${encodeURIComponent(id)}/pause`, { method: "POST" }),
+  resumeTask: (id: string): Promise<TaskInfo> =>
+    request<TaskInfo>(`/api/v1/tasks/${encodeURIComponent(id)}/resume`, { method: "POST" }),
   respondApproval: (
     taskId: string,
     approvalId: string,
@@ -243,9 +249,16 @@ export const api = {
 };
 
 const TASK_EVENT_TYPES: TaskEventType[] = [
+  "task.created",
   "task.queued",
   "task.started",
   "task.state",
+  "task.paused",
+  "task.resumed",
+  "task.progress",
+  "task.log",
+  "task.checkpoint",
+  "usage.updated",
   "message.delta",
   "message.completed",
   "tool.created",

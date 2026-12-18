@@ -7,6 +7,7 @@ import type {
   TaskInfo,
   TaskPart
 } from "./contracts.js";
+import type { RuntimeProgress, TaskLogEntry, UsageStats } from "./runtime.js";
 import type { ApprovalValue, FileChange, ToolCallRecord } from "./types.js";
 
 /**
@@ -27,6 +28,9 @@ export function buildTaskDetail(task: TaskInfo, events: TaskEvent[]): TaskDetail
   let toolCalls = 0;
   let modelRequests = 0;
   let durationMs: number | null = null;
+  const logs: TaskLogEntry[] = [];
+  let progress: RuntimeProgress | null = null;
+  let usageStats: UsageStats | null = null;
 
   const upsertPart = (part: TaskPart): void => {
     const index = partIndex.get(part.id);
@@ -117,20 +121,59 @@ export function buildTaskDetail(task: TaskInfo, events: TaskEvent[]): TaskDetail
         }
         break;
       }
+      case "task.progress": {
+        const next = event.payload.progress as RuntimeProgress | undefined;
+        if (next) progress = next;
+        break;
+      }
+      case "task.log": {
+        const entry = event.payload.entry as TaskLogEntry | undefined;
+        if (entry) logs.push(entry);
+        break;
+      }
+      case "task.paused": {
+        const next = event.payload.progress as RuntimeProgress | undefined;
+        if (next) progress = next;
+        break;
+      }
+      case "task.resumed": {
+        const next = event.payload.progress as RuntimeProgress | undefined;
+        if (next) progress = next;
+        break;
+      }
+      case "usage.updated": {
+        const next = event.payload.usageStats as UsageStats | undefined;
+        if (next) {
+          usageStats = next;
+          usage = {
+            inputTokens: next.inputTokens,
+            outputTokens: next.outputTokens,
+            totalTokens: next.totalTokens
+          };
+          steps = next.steps;
+          toolCalls = next.toolCalls;
+          modelRequests = next.modelRequests;
+        }
+        break;
+      }
       case "task.finished": {
         const payload = event.payload as {
           answer?: string;
           stopReason?: string;
           error?: TaskDetail["error"];
           usage?: TaskDetail["usage"];
+          usageStats?: UsageStats;
           steps?: number;
           toolCalls?: number;
           modelRequests?: number;
           durationMs?: number;
+          progress?: RuntimeProgress;
         };
         if (payload.stopReason) stopReason = payload.stopReason;
         if (payload.error) error = payload.error;
         if (payload.usage) usage = payload.usage;
+        if (payload.usageStats) usageStats = payload.usageStats;
+        if (payload.progress) progress = payload.progress;
         steps = payload.steps ?? 0;
         toolCalls = payload.toolCalls ?? 0;
         modelRequests = payload.modelRequests ?? 0;
@@ -143,6 +186,31 @@ export function buildTaskDetail(task: TaskInfo, events: TaskEvent[]): TaskDetail
     }
   }
 
+  const isTerminal = !["queued", "running", "waiting_approval", "pausing", "paused"].includes(
+    task.state
+  );
+  const resolvedUsageStats: UsageStats = usageStats ?? {
+    ...usage,
+    steps,
+    modelRequests,
+    toolCalls,
+    unreportedRequests: 0,
+    usageReported: usage.totalTokens > 0,
+    byModel: []
+  };
+  const resolvedProgress: RuntimeProgress = progress ?? {
+    phase: isTerminal ? "finalizing" : task.state === "paused" ? "paused" : "queued",
+    percent: isTerminal ? 100 : 0,
+    currentStep: steps,
+    maxSteps: task.budget.maxSteps,
+    toolCalls,
+    modelRequests,
+    updatedAt: task.updatedAt
+  };
+  if (isTerminal && resolvedProgress.percent < 100) {
+    resolvedProgress.percent = 100;
+  }
+
   return {
     ...task,
     parts,
@@ -152,6 +220,9 @@ export function buildTaskDetail(task: TaskInfo, events: TaskEvent[]): TaskDetail
     ...(stopReason === undefined ? {} : { stopReason }),
     ...(error === undefined ? {} : { error }),
     usage,
+    usageStats: resolvedUsageStats,
+    progress: resolvedProgress,
+    logs,
     steps,
     toolCalls,
     modelRequests,

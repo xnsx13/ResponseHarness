@@ -32,6 +32,8 @@ export type ErrorCode =
   | "budget_exceeded"
   | "task_timeout"
   | "task_cancelled"
+  | "task_invalid_state"
+  | "task_checkpoint_invalid"
   | "internal";
 
 export interface HarnessErrorOptions {

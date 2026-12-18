@@ -8,6 +8,7 @@ import {
 } from "./budget.js";
 import { errorInfo, HarnessError, isHarnessError } from "./errors.js";
 import { redactSecrets } from "./redact.js";
+import type { AgentCheckpointState } from "./runtime.js";
 import { summarize, truncateBytes, truncateChars } from "./text.js";
 import type { ToolRegistry } from "./tool-registry.js";
 import type {
@@ -71,6 +72,12 @@ export interface AgentRunOptions {
   toolPolicy?: ToolPolicy;
   autoApprovedTools?: readonly string[];
   onAutoApprove?: (toolName: string) => void;
+  /** Restored state from a checkpoint; messages already include the original prompt. */
+  initialState?: AgentCheckpointState;
+  /** Called at round boundaries (before each model request) so the runtime can checkpoint/pause. */
+  onBoundary?: (state: AgentCheckpointState) => Promise<void> | void;
+  /** Pause-aware wall-clock signal supplied by the runtime; defaults to AbortSignal.timeout. */
+  deadlineSignal?: AbortSignal;
 }
 
 interface ToolCallOutcome {
@@ -186,12 +193,20 @@ export class Agent {
 
   async run(prompt: string, options: AgentRunOptions = {}): Promise<AgentResult> {
     const now = this.now;
-    const startedAt = now();
+    const runStartedAt = now();
+    const initialState = options.initialState;
+    const priorElapsedMs = initialState?.activeElapsedMs ?? 0;
+    const startedAt = runStartedAt - priorElapsedMs;
     const taskId = options.taskId ?? randomUUID();
     const limits = this.limits;
     const budget = new BudgetTracker(limits);
-    const deadline = startedAt + limits.maxWallClockMs;
-    const timeoutSignal = AbortSignal.timeout(limits.maxWallClockMs);
+    // A resumed task carries its prior active time; the runtime supplies a
+    // pause-aware deadline signal. Standalone runs keep AbortSignal.timeout.
+    const timeoutMs = Math.max(1, limits.maxWallClockMs - priorElapsedMs);
+    const timeoutSignal = options.deadlineSignal ?? AbortSignal.timeout(timeoutMs);
+    const deadline = options.deadlineSignal
+      ? Number.POSITIVE_INFINITY
+      : startedAt + limits.maxWallClockMs;
     const externalSignal = options.signal;
     const signal = externalSignal
       ? AbortSignal.any([externalSignal, timeoutSignal])
@@ -200,11 +215,50 @@ export class Agent {
     const policy: ToolPolicy = options.toolPolicy ?? "allow";
     const autoApproved = new Set(options.autoApprovedTools ?? []);
 
-    const records: ToolCallRecord[] = [];
+    const records: ToolCallRecord[] = initialState
+      ? structuredClone(initialState.toolCallRecords)
+      : [];
     const changes = new Map<string, FileChange>();
-    const usage: TokenUsage = { inputTokens: 0, outputTokens: 0, totalTokens: 0 };
-    let answer = "";
-    let finishReason: FinishReason = null;
+    const usage: TokenUsage = initialState
+      ? { ...initialState.usage }
+      : { inputTokens: 0, outputTokens: 0, totalTokens: 0 };
+    let answer = initialState?.answer ?? "";
+    let finishReason: FinishReason = initialState?.finishReason ?? null;
+    let usageReportedRequests = initialState?.usageReportedRequests ?? 0;
+    const messages: ChatMessage[] = initialState
+      ? structuredClone(initialState.messages)
+      : [
+          { role: "system", content: this.systemPrompt },
+          { role: "user", content: prompt }
+        ];
+
+    if (initialState) {
+      budget.steps = initialState.steps;
+      budget.toolCalls = initialState.toolCalls;
+      budget.modelRequests = initialState.modelRequests;
+      budget.totalTokens = initialState.totalTokens;
+      for (const change of initialState.changes) {
+        changes.set(change.path, structuredClone(change));
+        budget.changedFiles.add(change.path);
+      }
+    }
+
+    const elapsedMs = (): number => priorElapsedMs + Math.max(0, now() - runStartedAt);
+
+    const snapshot = (): AgentCheckpointState => ({
+      messages: structuredClone(messages),
+      steps: budget.steps,
+      toolCalls: budget.toolCalls,
+      modelRequests: budget.modelRequests,
+      totalTokens: budget.totalTokens,
+      usage: { ...usage },
+      usageReportedRequests,
+      toolCallRecords: structuredClone(records),
+      changes: structuredClone([...changes.values()]),
+      answer,
+      finishReason,
+      activeElapsedMs: elapsedMs()
+    });
 
     const result = (
       status: TaskStatus,
@@ -219,11 +273,12 @@ export class Agent {
       steps: budget.steps,
       toolCalls: budget.toolCalls,
       modelRequests: budget.modelRequests,
-      usage,
+      usage: { ...usage },
+      usageReportedRequests,
       toolCallRecords: records,
       changes: [...changes.values()],
       startedAt,
-      durationMs: Math.max(0, now() - startedAt)
+      durationMs: elapsedMs()
     });
 
     const abortedStatus = (): "cancelled" | "timed_out" | null => {
@@ -244,10 +299,6 @@ export class Agent {
       }
     };
 
-    const messages: ChatMessage[] = [
-      { role: "system", content: this.systemPrompt },
-      { role: "user", content: prompt }
-    ];
     const definitions = this.tools.definitions();
 
     const runModelStep = async (): Promise<ModelStep> => {
@@ -300,6 +351,26 @@ export class Agent {
       const aborted = abortedStatus();
       if (aborted) return result(aborted, { stopReason: TASK_STOP_MESSAGES[aborted] });
 
+      if (options.onBoundary) {
+        try {
+          await options.onBoundary(snapshot());
+        } catch (error) {
+          const abortedAtBoundary = abortedStatus();
+          if (abortedAtBoundary) {
+            return result(abortedAtBoundary, {
+              stopReason: TASK_STOP_MESSAGES[abortedAtBoundary]
+            });
+          }
+          return result("failed", { error: errorInfo(error, "internal") });
+        }
+        const abortedAfterBoundary = abortedStatus();
+        if (abortedAfterBoundary) {
+          return result(abortedAfterBoundary, {
+            stopReason: TASK_STOP_MESSAGES[abortedAfterBoundary]
+          });
+        }
+      }
+
       const budgetStop = budget.checkBeforeModelRequest();
       if (budgetStop) return result(budgetStop, { stopReason: BUDGET_STOP_MESSAGES[budgetStop] });
 
@@ -318,6 +389,7 @@ export class Agent {
         usage.inputTokens += step.usage.inputTokens;
         usage.outputTokens += step.usage.outputTokens;
         usage.totalTokens += step.usage.totalTokens;
+        usageReportedRequests += 1;
       }
       const tokenStop = budget.recordUsage(step.usage?.totalTokens ?? 0);
 
