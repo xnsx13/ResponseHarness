@@ -1,12 +1,14 @@
 # Stage 1 最终报告：统一配置中心与 Provider 架构
 
-- 分支：`feature/stage1-config-center`
+- 分支：`feature/stage1-config-center`（PR #2 已合并）
 - 基线：`main` 的 `da2a6ce`（Phase 3 P0 合并与合并报告之后）
 - 实现提交：`9f2bbc2`（`feat: add unified configuration center and provider registry`）
-- PR：https://github.com/xnsx13/ResponseHarness/pull/2
+- PR：#2（MERGED，2026-12-16，https://github.com/xnsx13/ResponseHarness/pull/2）
 - 修订提交：`a2e1864`（fail-closed）、`2b31c2e`（按路由模板校验，最终代码修订）
-- 历史 CI：run `49119966485`（Head `247bcfa`）、`49120724963`（Head `1b61d74`）成功；修订 CI：run `49130478405`（Head `2b31c2e`）成功
-- 状态：**修订代码与 CI 完成；等待负责人验收，尚未合并；最终文档提交的 CI 见 PR**
+- Merge Commit：`85720df3764a1d56035e8d453d71c5b97786c106`
+- 历史 CI：run `49119966485`（Head `247bcfa`）、`49120724963`（Head `1b61d74`）成功；修订 CI：run `49130478405`（Head `2b31c2e`）成功；PR 最终文档 Head CI：run `49131116722`（Head `d17046b`）成功
+- 主线 CI：run `49810844201`（Head `85720df3764a1d56035e8d453d71c5b97786c106`，`main`，push）**success**；14 个测试文件 232 项通过
+- 状态：**PR #2 已合并至 main；合并后主线 CI 通过；Stage 1 文档收尾已同步；等待负责人验收本次文档收尾**
 - 原则：未完成项如实列出，不把半成品包装为完整功能
 
 ## 1. 交付范围
@@ -196,7 +198,8 @@ CI 结果（区分历史与最终代码修订）：
 - 历史 run `49119966485`（Head `247bcfa`）：success；Test、Typecheck、Format check、Build web assets、安装包构建、产物校验、静默安装/启动/健康检查/品牌/卸载均通过；CI 测试输出 230 项通过。
 - 验收前文档 run `49120724963`（Head `1b61d74`）：success。
 - 修订代码 run `49130478405`（Head `2b31c2e`）：success；同一 Head 的 `Windows 22 / test and package` check-run 为 success；安装验证同样通过。
-- 最终文档提交本身会产生新的 Head，其 CI 结果以 PR 页面为准。
+- PR 最终文档 Head `d17046b`：run `49131116722` success，同一 Head check-run success。
+- 合并后主线 run `49810844201`（Head `85720df`，`main`，push）：success；14 个测试文件 232 项通过；Test、Typecheck、Format check、Build web assets、Windows 安装包构建、产物校验、静默安装/启动/健康检查/品牌/卸载、上传产物全部通过。Merge Commit 的文件树与 PR 最终 Head `d17046b` 一致。
 
 未完成：
 
@@ -218,7 +221,8 @@ CI 结果（区分历史与最终代码修订）：
 | 配置 API + 基本 UI | 完成 | 配置中心内嵌设置页 |
 | 安全边界与测试 | 完成 | 本机写限制、校验、密钥与审批回归 |
 | 文档 | 完成 | phase4 五份文档 + CONFIGURATION/SECURITY/README |
-| CI、PR、负责人验收 | PR 与 CI 完成，验收未完成 | 等待负责人验收，不自行合并 |
+| CI、PR、合并 | 完成 | PR #2 已合并为 `85720df`；主线 CI run `49810844201` success（232 项通过） |
+| 负责人验收 | 文档收尾待验收 | Stage 2 未获批准，不启动 |
 
 ## 7. 已知限制与风险
 
@@ -228,26 +232,29 @@ CI 结果（区分历史与最终代码修订）：
 - Workflow 没有执行器，不能作为任务运行。
 - 无 UI 浏览器自动化 E2E；建议验收时手动检查配置中心各标签页。
 - 真实 DeepSeek 认证、计费、限流、长上下文与 `deepseek-reasoner` 工具限制未在线验证。
-- PR 的 `gh pr checks` 显示 “no checks”，因为 CI 由 `workflow_dispatch` 触发而非 `pull_request`；同一 Head 的 check-run 为 success，证据见下节。
+- PR 期间 `gh pr checks` 显示 “no checks”，因为 CI 由 `workflow_dispatch` 触发而非 `pull_request`；合并后以 `main` push 触发的主线 CI run `49810844201` 为正式验证。
 
 ## 8. CI 与 PR 证据
 
 | 项 | 值 |
 | --- | --- |
-| PR | #2，base `main`，head `feature/stage1-config-center` |
+| PR | #2，base `main`，head `feature/stage1-config-center`，状态 MERGED（2026-12-16） |
+| Merge Commit | `85720df3764a1d56035e8d453d71c5b97786c106`，父提交 `da2a6ce` 与 `d17046b` |
 | 历史验证 | `247bcfa` / run `49119966485` / success |
 | 验收前文档验证 | `1b61d74` / run `49120724963` / success |
 | 修订代码（最终代码） | `2b31c2eb075de0e31f687f447fae12f01aaa5c6c` / run `49130478405` / success |
 | 修订代码 Check run | `Windows 22 / test and package`，success，head_sha 与修订代码 Head 一致 |
+| PR 最终文档 Head | `d17046bef3e03c5716ae4fb38bef49e4f4a233e8` / run `49131116722` / success |
+| 主线 CI | run `49810844201` / Head `85720df3764a1d56035e8d453d71c5b97786c106` / `main` / push / **success** |
+| 主线 CI 测试 | 14 个测试文件，232 项通过（232） |
 | Workflow | Windows build |
 | 安装验证 | installer artifact、静默安装、启动、健康检查、品牌、卸载均通过 |
-| 最终文档 Head | 本报告所在提交；其 CI 结果见 PR 页面 |
 
-说明：仓库 workflow 只在 `main` push 与 `workflow_dispatch` 触发，PR 不会自动产生 checks；以上为手动触发并使用同 Head check-run 的证据。报告自身的文档更新会产生新的 Head，最终 Head 的 check-run 以 PR 页面为准。
+说明：PR 期间仓库 workflow 只在 `main` push 与 `workflow_dispatch` 触发，PR 不自动产生 checks，因此使用手动触发并核对同 Head check-run；合并后由 `main` push 的 run `49810844201` 验证合并树（与 PR 最终 Head 文件树一致）。
 
 ## 9. 下一步
 
-1. 等待负责人验收 PR #2；
-2. 验收通过后由负责人决定合并方式，开发者不自行合并；
+1. 等待负责人验收本次 Stage 1 最终文档收尾；
+2. Stage 2 尚未获得批准，不启动开发；
 3. 不创建 Tag/Release，不做 force push 或历史重写；
-4. Stage 2 需在 Stage 1 验收后再启动。
+4. 本阶段真实限制（真实 DeepSeek E2E、UI 浏览器 E2E、配置作用域/审计/导入导出等）保持记录，不因合并而删除。

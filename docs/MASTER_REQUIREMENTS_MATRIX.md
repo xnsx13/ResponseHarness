@@ -2,11 +2,12 @@
 
 - 项目：Response Harness
 - 审计基线：`f2ba08b9b6d70b076812b063fc4e3bbf2c708878`（`main`）
+- 当前同步基线：`85720df3764a1d56035e8d453d71c5b97786c106`（`main`，2026-12-16）
 - 审计分支：`audit/master-alignment`
-- 日期：2026-12-13
+- 日期：2026-12-13（Stage 1 合并后同步：2026-12-14）
 - 规格来源：`spec/PRODUCT_SPEC.md`、`spec/ROADMAP.md`、`spec/AGENT_RUNTIME.md`、`spec/API_SPEC.md`、`spec/ARCHITECTURE.md`、`spec/SECURITY.md`、负责人口述总纲
 - 架构路线：**路线 B 已由负责人确认**（见 `docs/adr/ADR-0001-dsh-compatibility-route-b.md`）：独立运行时 + DSH 基础兼容，不承诺 Cordis L2/L3。
-- 相关但未合并：`phase3/security-hardening`（PR #1）包含 P0 安全加固；本矩阵主体按 `main` 现状计数，不把未合并代码记为 DONE，路线决策单独计入 E44。
+- 已合并基线：Phase 3 P0 安全加固（PR #1，Merge Commit `909f46a`）与 Stage 1 统一配置中心（PR #2，Merge Commit `85720df`）均已合并至 `main`；本矩阵按最新 `main` 现状计数。
 
 ## 0. 状态定义与计数规则
 
@@ -21,39 +22,48 @@
 
 计数规则：文档、目录、接口定义、未合并分支、未实际调用的真实 API 均不能单独计为 DONE。
 
-**矩阵总数 66 项：DONE 18、PARTIAL 18、SCAFFOLD 1、MISSING 26、BLOCKED 2、NEEDS_CONFIRMATION 1。**
+**矩阵总数 66 项：DONE 24、PARTIAL 16、SCAFFOLD 0、MISSING 23、BLOCKED 2、NEEDS_CONFIRMATION 1。**
+
+> 2026-12-14 同步：Phase 3 P0（PR #1）与 Stage 1（PR #2）合并后重算计数。Stage 1 使 A2/A3/A4/B11 转为 DONE，A1 由 SCAFFOLD 转为 PARTIAL，A5/A6/A7 由 MISSING 转为 PARTIAL；Phase 3 P0 使 G51/G52 转为 DONE。E44 已为 DONE，B14 仍 BLOCKED，E38 仍 BLOCKED，H58 仍需负责人确认。
 
 > 2026-12-13 路线决策后，E44（DSH 兼容等级决策）由 NEEDS_CONFIRMATION 转为 DONE；H58（云端部署形态）仍需负责人确认。DSH L2/L3 保留 BLOCKED，表示技术不可达且路线 B 明确不支持，不再作为验收阻塞项。
 
-### 0.1 Stage 1 分支进展（未合并，不计入上方计数）
+### 0.1 Stage 1 合并记录（已合并，计入上方计数）
 
-Stage 1 在分支 `feature/stage1-config-center`（基于 `main` 的 `da2a6ce`）实现了统一配置中心与 Provider 注册表，等待 PR CI 与负责人验收。按“未合并分支不能单独计为 DONE”的规则，**本节状态仅作交付候选，不修改上方 66 项计数**。
+Stage 1 已通过 PR #2 合并进 `main`：
 
-| ID | 要求 | 候选状态 | 分支证据 | 仍缺内容 |
+- PR：#2，状态 MERGED（2026-12-16）
+- Merge Commit：`85720df3764a1d56035e8d453d71c5b97786c106`
+- 父提交：`da2a6ce`（Phase 3 合并后 main）与 `d17046b`（PR 最终 Head）
+- 主线 CI：run `49810844201`（`main`，push，Head `85720df`），**success**；14 个测试文件 232 项通过；类型检查、格式检查、构建、Windows 安装包、安装/启动/健康检查/品牌/卸载全部通过
+- 最终代码修订：`a2e1864`（fail-closed）、`2b31c2e`（按路由模板校验、`trustProxy=false`）
+- 文件树核对：Merge Commit 与 PR 最终 Head `d17046b` 无文件差异
+
+| ID | 要求 | 最终状态 | 证据 | 仍缺内容 |
 | --- | --- | --- | --- | --- |
-| A1 | 统一配置中心 | PARTIAL | `packages/core/src/config.ts`、`apps/api/src/config-service.ts`、`/api/v1/config*`、配置中心 UI、11 项配置测试 | 仅全局作用域；无导入导出、审计、回滚 |
-| A2 | Prompt 可配置 | DONE（候选） | Prompt CRUD、变量校验、版本、默认/启停、持久化、UI、Agent 实际使用 | 无工作区/会话级覆盖 |
-| A3 | Agent 可配置 | DONE（候选，单 Agent） | Agent CRUD、模型/Prompt/工具权限/能力、默认/启停、任务解析、UI | 多 Agent 仍为 C25，未实现 |
-| A4 | Tool 可配置 | DONE（候选） | 工具视图、启停、风险仅上调、描述覆盖、Agent allowlist、审批保留、API 测试 | 无按工作区/任务的独立作用域 |
+| A1 | 统一配置中心 | PARTIAL | `packages/core/src/config.ts`、`apps/api/src/config-service.ts`、`/api/v1/config*`、配置中心 UI、11 项配置测试 | 仅全局作用域；无导入导出、变更审计、回滚 |
+| A2 | Prompt 可配置 | DONE | Prompt CRUD、变量校验、版本、默认/启停、持久化、UI、Agent 实际使用 | 无工作区/会话级覆盖 |
+| A3 | Agent 可配置 | DONE | Agent CRUD、模型/Prompt/工具权限/能力、默认/启停、任务解析、UI | 多 Agent 仍为 C25，未实现 |
+| A4 | Tool 可配置 | DONE | 工具视图、启停、风险仅上调、描述覆盖、Agent allowlist、审批保留、API 测试 | 无按工作区/任务的独立作用域 |
 | A5 | Workflow 可配置 | PARTIAL | Workflow 定义、步骤、依赖、环校验、版本、启停、API 与 UI | 无执行器/事件/多 Agent 调度（Stage 1 明确不做） |
 | A6 | 配置版本/迁移 | PARTIAL | `config.version=1`；旧 `store.json` 归一化；默认种子 | 无导入导出、回滚与正式迁移链 |
-| A7 | 配置审计与权限 | PARTIAL | 配置写操作仅限回环 socket 地址，缺失地址 fail-closed，`trustProxy=false`；非法值与引用校验 | 无变更审计事件、角色/多用户权限 |
-| B11 | DeepSeek 默认模型 | DONE（候选） | 首次启动默认 DeepSeek、无假密钥、缺 Key 提示、Mock/兼容 Provider 切换、默认值测试 | 真实 DeepSeek E2E 仍受 B14 阻塞 |
+| A7 | 配置审计与权限 | PARTIAL | 配置写操作仅限回环 socket 地址，缺失地址 fail-closed，`trustProxy=false`，按路由模板校验；非法值与引用校验 | 无变更审计事件、角色/多用户权限 |
+| B11 | DeepSeek 默认模型 | DONE | 首次启动默认 DeepSeek、无假密钥、缺 Key 提示、Mock/兼容 Provider 切换、默认值测试 | 真实 DeepSeek E2E 仍受 B14 阻塞 |
 | B13 | 模型路由/选择 | PARTIAL | Agent/任务级模型选择、默认模型、启用/禁用、0–5 次可重试包装 | 无步骤级路由、降级链与费用策略 |
 
-本地验证（分支）：`pnpm test` 231 通过、1 跳过；`pnpm typecheck`、`pnpm format:check`、`pnpm build` 通过。Windows CI 已通过（证据见 PR #2），真实 DeepSeek 调用尚未完成；候选状态仍需合并验收后才能转为正式 DONE。
+真实 DeepSeek 端到端验证未完成（B14 仍 BLOCKED）；UI 浏览器自动化 E2E 未完成；Stage 2 尚未获得批准，不包含在本节。
 
 ## A. 配置与可扩展核心（7 项）
 
 | ID | 总纲要求 | 状态 | 当前实现位置 | 测试/运行证据 | 缺失内容 | 后续建议 | 依赖 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| A1 | 统一配置中心：Prompt、Agent、Tool、Workflow 可配置 | SCAFFOLD | `apps/api/src/settings.ts`、`apps/api/src/store.ts`、`GET/PUT /api/v1/settings` | 仅测 toolPolicy 持久化；无统一 Schema | 只有模型与 toolPolicy 的散点配置；无配置注册表、版本、校验、导入导出 | 建立 `ConfigRegistry`：Schema + 版本 + 作用域 + 变更审计；先定义契约再接入 Agent | A2–A5、ADR-0001 |
-| A2 | Prompt 可配置 | PARTIAL | `packages/core/src/agent.ts`（`DEFAULT_SYSTEM_PROMPT`、`AgentOptions.systemPrompt`） | `tests/agent.test.ts` 验证默认 Prompt | 默认 Prompt 硬编码；无界面/存储/版本/变量插值/按工作区覆盖 | 增加 prompt preset 与变量 Schema，持久化到配置中心；保留代码默认值作为兜底 | A1 |
-| A3 | Agent 可配置 | PARTIAL | `packages/core/src/agent.ts`、`apps/api/src/settings.ts` | Agent/budget/API 测试 | Agent loop 固定；无 preset、策略、并发、子 Agent、步骤编排配置 | 抽象 `AgentRuntime`/preset 配置；保持单 Agent 兼容 | A1、C15 |
-| A4 | Tool 可配置 | PARTIAL | `packages/tools/src/*`、`packages/core/src/tool-registry.ts`、`apps/api/src/runner.ts` | 工具与注册表测试 | 内置工具集合在 Runner 硬编码；无按工作区/任务的工具开关、参数、风险覆盖；`allowedTools` 未暴露 API | 增加工具配置与 allowlist Schema，按任务解析 Registry | A1、E37/E43 |
-| A5 | Workflow 可配置 | MISSING | 无 | 无 | 没有 Workflow 定义、执行器、事件或 UI | 新增 Workflow DSL/JSON Schema 与执行器；先支持内置模板，再支持外部定义 | A1、A3、C25 |
-| A6 | 配置版本、迁移、导入导出 | MISSING | 无 | 无 | 无配置版本、迁移、回滚、导入导出 | 配置中心 v1 即设计版本字段与迁移函数 | A1 |
-| A7 | 配置变更审计与权限 | MISSING | `PUT /api/v1/settings` 只写 store | 无 | 配置修改不产生事件，无角色/权限 | 配置变更写入审计事件；多用户后增加角色校验 | A1、G54 |
+| A1 | 统一配置中心：Prompt、Agent、Tool、Workflow 可配置 | PARTIAL | `packages/core/src/config.ts`、`apps/api/src/config-service.ts`、`/api/v1/config*`、`ConfigurationCenter.tsx` | `tests/config.test.ts` 11 项；配置快照/校验/CRUD/任务解析测试 | 仅全局作用域；无配置导入导出、变更审计与回滚（见 A6/A7） | 保持配置中心为唯一入口；后续按需补作用域、导入导出与审计 | A2–A5、ADR-0001 |
+| A2 | Prompt 可配置 | DONE | `packages/core/src/config.ts`、`apps/api/src/config-service.ts`、`ConfigurationCenter.tsx` | `tests/config.test.ts`：变量校验、版本递增、默认/启停、引用保护、Agent 实际使用 | 无工作区/会话级覆盖（全局配置） | 保留代码默认值兜底；后续按 A1 补作用域 | A1 |
+| A3 | Agent 可配置 | DONE | `packages/core/src/config.ts`、`apps/api/src/config-service.ts`、`apps/api/src/runner.ts`、`ConfigurationCenter.tsx` | `tests/config.test.ts`：单 Agent 默认解析、模型/Prompt/工具权限/能力、启停、默认、实际生效 | 多 Agent 协作见 C25；无并发/子 Agent 编排 | 保持单 Agent 兼容，多 Agent 留待后续阶段 | A1、C15 |
+| A4 | Tool 可配置 | DONE | `apps/api/src/config-service.ts`、`apps/api/src/app.ts`、`apps/api/src/runner.ts` | `tests/config.test.ts`：工具视图、启停、风险仅上调、描述覆盖、Agent allowlist、审批保留 | 无按工作区/任务的独立工具配置作用域；参数 Schema 只读展示 | 后续按需扩展作用域；保持审批边界 | A1、E37/E43 |
+| A5 | Workflow 可配置 | PARTIAL | `packages/core/src/config.ts`、`apps/api/src/config-service.ts`、`ConfigurationCenter.tsx` | `tests/config.test.ts`：步骤/依赖/环校验、版本递增、CRUD、被引用保护 | 无 Workflow 执行器、运行事件与多 Agent 调度 | 后续阶段再设计执行器，先保持只定义与校验 | A1、A3、C25 |
+| A6 | 配置版本、迁移、导入导出 | PARTIAL | `packages/core/src/config.ts`、`apps/api/src/store.ts` | `config.version=1`；旧 store 缺失 config 归一化；旧模型/任务补齐字段；重启持久化测试 | 无导入导出、回滚与正式迁移链 | 后续配置结构变化时补正式迁移函数与导入导出 | A1 |
+| A7 | 配置变更审计与权限 | PARTIAL | `apps/api/src/app.ts`、`apps/api/src/loopback.ts`、`apps/api/src/config-service.ts` | 配置写操作仅限回环 socket 地址，缺失/非法地址 fail-closed，`trustProxy=false`，按路由模板校验；转发头/编码路径测试 | 无变更审计事件、角色/多用户权限与真实认证 | 审计事件可随后续事件协议扩展；公网部署前实现认证授权 | A1、G54 |
 
 ## B. 模型系统（7 项）
 
@@ -62,9 +72,9 @@ Stage 1 在分支 `feature/stage1-config-center`（基于 `main` 的 `da2a6ce`�
 | B8 | 模型无关 Provider 接口 | DONE | `packages/core/src/types.ts`（`ModelProvider`、流式事件） | `tests/provider.test.ts`、`tests/mock-provider.test.ts` | 无（接口可用） | 保持接口稳定，新增适配器不改 Agent | 无 |
 | B9 | OpenAI-compatible 适配器 | DONE | `packages/provider/src/openai-compatible.ts` | 请求/SSE/错误分类/超时/取消测试 | 无 | 继续作为通用兼容层 | B8 |
 | B10 | DeepSeek 适配器 | DONE | `packages/provider/src/deepseek.ts` | 本地 HTTP/SSE、地址归一化、402/404 测试 | 真实 DeepSeek 未调用（见 B14） | 保持 adapter 独立，不把业务逻辑绑到 DeepSeek | B8 |
-| B11 | DeepSeek 默认模型 | PARTIAL | `apps/api/src/settings.ts` 默认 `HARNESS_PROVIDER=openai`；`SettingsView.tsx` 新建表单默认 `openai-compatible` | 有 DeepSeek 预设与种子测试；无“默认 DeepSeek”测试 | 产品默认仍是 OpenAI 类型；仅 DeepSeek 预设可选；ADR-0001 已确认 DeepSeek 为默认 | 实现首次启动默认 DeepSeek 的策略（无 Key 时引导配置或回落 Mock），保留多 Provider 切换；补默认值测试 | ADR-0001、A1 |
+| B11 | DeepSeek 默认模型 | DONE | `apps/api/src/settings.ts` 首次启动默认 DeepSeek；`SettingsView.tsx` 默认表单 DeepSeek；`packages/provider/src/registry.ts` | `tests/config.test.ts` 默认种子无假密钥、缺 Key 提示、Mock/兼容 Provider 切换；`tests/provider-registry.test.ts` | 真实 DeepSeek 端到端未验证（见 B14） | 保持 DeepSeek 默认与多 Provider 切换；按 B14 方案做真实 E2E | ADR-0001、A1 |
 | B12 | 多供应商广度 | PARTIAL | `packages/provider` 三个 kind：OpenAI-compatible、DeepSeek、Mock | Provider 测试 | 无 Anthropic、Gemini、原生本地模型适配器；Ollama 依赖兼容接口 | 按需新增独立 Adapter；不要把供应商差异塞进 if/else | B8、A1 |
-| B13 | 模型路由/按任务或步骤选择 | PARTIAL | `apps/api/src/models.ts`、`packages/core/src/agent.ts` | 模型 CRUD/默认模型/任务模型测试 | 只支持任务级固定模型；无按步骤路由、降级、重试策略 | 增加 ModelRouter 与重试/降级策略配置 | B8、A1 |
+| B13 | 模型路由/按任务或步骤选择 | PARTIAL | `apps/api/src/models.ts`、`packages/provider/src/registry.ts`、`packages/provider/src/retry.ts` | 模型 CRUD/默认模型/Agent 与任务级选择/启用禁用/0–5 次可重试包装测试 | 只支持 Agent/任务级固定模型；无步骤级路由、降级链与费用策略 | 后续阶段增加步骤级 ModelRouter 与降级策略 | B8、A1 |
 | B14 | 真实模型端到端验证 | BLOCKED | `.env.example`、DeepSeek/OpenAI 适配器 | 本地 HTTP mock；无真实密钥调用记录 | 无可用 API Key；未验证真实认证、计费、限流 | 按 DeepSeek 端到端方案执行；密钥只经安全配置提供 | 负责人提供 Key |
 
 ## C. Agent Runtime 与工作任务（14 项）
@@ -74,7 +84,7 @@ Stage 1 在分支 `feature/stage1-config-center`（基于 `main` 的 `da2a6ce`�
 | C15 | Agent Loop（模型→工具→再请求） | DONE | `packages/core/src/agent.ts` | `tests/agent.test.ts` 23 项 | 无计划/验证阶段（见 C20/C21） | 保持循环，增加可插拔阶段钩子而非重写 | A1 |
 | C16 | 代码强制预算 | DONE | `packages/core/src/budget.ts` | `tests/budget.test.ts`、Agent/API 测试 | 无费用预算（规格为“可估算时”）；无并发预算 | 后续增加费用/并发预算字段 | A1 |
 | C17 | 工具 Schema 校验与结构化结果 | DONE | `packages/core/src/tool-registry.ts` | `tests/tool-registry.test.ts` | 无（基础能力可用） | 新工具沿用 defineTool | 无 |
-| C18 | 风险等级与审批 | DONE | `packages/core/src/agent.ts`、`apps/api/src/runner.ts`、`ApprovalCard.tsx` | 审批/拒绝/allow_always/API 测试 | `main` 上 L2 仍可持久化 allow_always；P0 修复在 PR #1 | 合并 P0 后再更新矩阵为 PARTIAL 修复完成 | PR #1 |
+| C18 | 风险等级与审批 | DONE | `packages/core/src/agent.ts`、`apps/api/src/runner.ts`、`ApprovalCard.tsx` | 审批/拒绝/allow_always/API 测试；Phase 3 P0-2 已确保 L2 命令不可持久化审批 | 无（当前审批边界完成） | 保持审批边界，后续沙箱化命令 | G52 |
 | C19 | 显式任务状态机与非法转换拒绝 | PARTIAL | `packages/core/src/types.ts`、`apps/api/src/runner.ts` | 任务状态/取消/恢复测试 | 只有 queued/running/waiting_approval + 终态；无 CREATED/ANALYZING/PLANNING/VERIFYING；无显式转换表 | 定义状态机与转换校验，事件记录每次转换 | C20/C24 |
 | C20 | Planner：生成可审查计划 | MISSING | 无 | 无 | 无计划生成、计划事件、计划 UI、计划确认 | 在 Agent Loop 前增加 Planner 阶段；计划作为事件持久化 | A1、C21 |
 | C21 | Context Engine：上下文构造/压缩/项目摘要 | MISSING | `agent.ts` 只拼 system + user + 历史消息 | 无 | 无项目摘要、文件检索、历史压缩、上下文预算策略 | 新增 Context Provider 接口与压缩器；接入事件历史 | C22、A1 |
@@ -96,7 +106,7 @@ Stage 1 在分支 `feature/stage1-config-center`（基于 `main` 的 `da2a6ce`�
 | D32 | 变更审查与回滚 | DONE | `apps/api/src/changes.ts`、`ChangesView.tsx`、`ChangeCard.tsx` | 接受/回滚/外部修改保护测试 | 无补丁级回滚；超大内容不可回滚 | 与 D31 合并升级；保留冲突保护 | D31 |
 | D33 | Git status/diff（只读） | DONE | `packages/tools/src/git-tools.ts`、API、FilesView | Git 端点与工具测试 | 无提交/分支/冲突处理 | 保持只读；写操作另行设计权限 | G52 |
 | D34 | Git 写操作 | MISSING | 无 | 无 | commit、branch、merge、push、冲突处理 | V0.3+ 设计 L4 审批与沙箱 | G53、G54 |
-| D35 | run_command | DONE | `packages/tools/src/command-tools.ts` | 10 项命令测试 | 非沙箱；`main` 环境清洗不完整（P0 在 PR） | 合并 P0；后续迁移到沙箱执行 | G53、PR #1 |
+| D35 | run_command | DONE | `packages/tools/src/command-tools.ts` | 10 项命令测试；Phase 3 P0-1/P0-2 环境变量允许列表与逐次审批已合并 | 非沙箱（见 G53） | 保持审批与允许列表，后续迁移到沙箱执行 | G53 |
 | D36 | apply_patch/rollback_patch/run_tests/project_metadata 工具 | MISSING | 无 | 无 | 规格 V0.2 要求的四个工具均未实现 | 按 D31/C23/C22 分阶段补齐 | D31/C23/C22 |
 
 ## E. DSH 插件、Skills、MCP（8 项）
@@ -119,7 +129,7 @@ Stage 1 在分支 `feature/stage1-config-center`（基于 `main` 的 `da2a6ce`�
 | ID | 总纲要求 | 状态 | 当前实现位置 | 测试/运行证据 | 缺失内容 | 后续建议 | 依赖 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | F45 | Windows 桌面客户端优先 | DONE | `apps/desktop`、`electron-builder.yml` | 本地与 GitHub CI 安装/启动/健康/卸载 | 无（Windows 路径可用） | 保持 Windows 为首发验收平台 | 无 |
-| F46 | 安装、启动、健康检查、卸载 | DONE | `.github/workflows/windows-build.yml`、`apps/desktop` | CI run 49090860448 等 | 未签名；默认 Electron 图标 | 发布阶段补签名/图标 | H66 |
+| F46 | 安装、启动、健康检查、卸载 | DONE | `.github/workflows/windows-build.yml`、`apps/desktop` | 主线 CI run 49810844201 等 | 未签名；默认 Electron 图标 | 发布阶段补签名/图标 | H66 |
 | F47 | Codex 风格完整工作台 | PARTIAL | `apps/web`：任务/文件/变更/设置 4 视图、Monaco、Diff | 手工 UI 验证（Phase 1 外部）；无自动化 UI E2E | 无终端、计划/Agent/测试时间线、多面板、任务队列 | 在事件协议稳定后重构工作台；先加 Timeline/Plan 面板 | C24/C27 |
 | F48 | 无边框窗口 | MISSING | `apps/desktop/src/main.ts` `BrowserWindow` 未设置 `frame:false`/`titleBarStyle` | 无 | 仍是原生边框；自绘 TitleBar 只替换内容区 | 评估 `titleBarStyle: hidden` + 拖拽区/窗口控制 IPC | F45 |
 | F49 | 动画与交互效果 | PARTIAL | `styles.css` spinner/transition；流式滚动 | 手工 UI 验证 | 无系统级动效、转场、窗口动画、任务时间线动画 | 建立设计 token 与动效规范，避免只堆 CSS | F47 |
@@ -129,8 +139,8 @@ Stage 1 在分支 `feature/stage1-config-center`（基于 `main` 的 `da2a6ce`�
 
 | ID | 总纲要求 | 状态 | 当前实现位置 | 测试/运行证据 | 缺失内容 | 后续建议 | 依赖 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| G51 | 工作区路径与凭据文件防护 | PARTIAL | `packages/tools/src/files.ts`、`workspace-tools.ts` | 路径穿越/符号链接/凭据文件测试 | `main` 凭据名单较窄；P0 PR 扩展路径级规则，未合并 | 合并 P0；继续做凭据规则可配置化评估 | PR #1 |
-| G52 | 命令权限与环境隔离 | PARTIAL | `command-tools.ts`、`agent.ts` 审批 | 命令/审批测试 | `main` 仅移除 HARNESS/MODEL；L2 allow_always 持久化；P0 在 PR | 合并 P0；长期迁移沙箱 | PR #1、G53 |
+| G51 | 工作区路径与凭据文件防护 | DONE | `packages/tools/src/files.ts`、`workspace-tools.ts` | 路径穿越/符号链接/凭据文件测试；Phase 3 P0-4 扩展凭据名单与路径级规则已合并 | 无（当前本地工作区防护完成）；凭据规则可配置化未做 | 继续评估凭据规则可配置化；保持现有边界 | G54 |
+| G52 | 命令权限与环境隔离 | DONE | `packages/tools/src/command-tools.ts`、`packages/core/src/agent.ts`、`apps/api/src/runner.ts` | 命令/审批/环境变量允许列表测试；Phase 3 P0-1/P0-2 已合并 | 非沙箱；每任务隔离、资源/网络限制见 G53 | 保持逐次审批与最小环境；长期迁移沙箱 | G53 |
 | G53 | 每任务隔离沙箱、资源/网络限制 | MISSING | 无 | 无 | 无 Sandbox Manager、CPU/内存/磁盘/网络限制、产物清理 | 作为 V0.3 核心；先做单机容器/进程隔离验证 | G52 |
 | G54 | 认证、租户隔离、授权 | MISSING | API 无认证 | 无 | 无用户/组织/项目、Bearer/Session、RLS | 公众部署前必须实现；先本地单用户不暴露 | G53 |
 | G55 | 网络出口策略与滥用防护 | MISSING | 无 | 无 | 无域名/IP allowlist、云元数据阻断、限流 | 与沙箱一起设计；默认拒绝 | G53 |
@@ -148,14 +158,14 @@ Stage 1 在分支 `feature/stage1-config-center`（基于 `main` 的 `da2a6ce`�
 | H62 | 多实例与任务恢复 | PARTIAL | `Store` 事件日志、`recoverInterrupted` | 持久化/重启测试 | 中断任务只能标记 cancelled；无队列/租约/Worker 恢复 | 引入任务队列与租约；先从单机多进程测试开始 | H61 |
 | H63 | 可观测性（OTel/Trace/Metrics） | MISSING | 仅 Fastify/console 日志；`/health` | 无 | 无 Trace、指标、结构化审计、告警 | 云端前接入 OTel；先定义任务/工具/模型指标 | H61 |
 | H64 | 配额、计费、用量 | MISSING | task 内有 token 用量字段 | 事件/详情展示 usage | 无用量记录 API、配额、计费、限流 | 先做 usage_records 与单用户预算；计费后置 | G54/H61 |
-| H65 | 测试覆盖完整性 | PARTIAL | 10 个 Vitest 文件，196 项（195 通过/1 跳过） | 本地复跑；CI 通过 | 无自动化 UI E2E、无租户/沙箱/多 Agent/MCP 测试；无覆盖率阈值 | 按能力域补测试；CI 增加覆盖率与安全场景 | 各阶段 |
+| H65 | 测试覆盖完整性 | PARTIAL | 14 个 Vitest 文件，232 项通过（本地 231 通过/1 跳过；CI 232 通过） | 主线 CI run 49810844201 | 无自动化 UI E2E、无租户/沙箱/多 Agent/Skills/Plugins/MCP 测试；无覆盖率阈值 | 按能力域补测试；CI 增加覆盖率与安全场景 | 各阶段 |
 | H66 | 正式发布、签名、自动更新 | MISSING | 无 Release；安装包未签名 | 无 | 无签名、图标、自动更新、SBOM、发布流水线 | 发布阶段统一做；默认 draft Release，人工确认 | H59/H60 |
 
 ## 1. 关键结论
 
-1. **完成度不能按 196 个测试推断**：测试集中在独立 V0.2 的核心与安全边界；DSH 生态、配置中心、多 Agent、Memory、Sandbox、Docker、认证等关键总纲能力没有代码。
+1. **完成度不能按 232 个测试推断**：测试集中在独立 V0.2 核心、安全边界与 Stage 1 配置中心；DSH 生态、多 Agent、Memory、Sandbox、Docker、认证等关键总纲能力仍未实现。
 2. **Phase 2 的“V0.2 已完成”是对 `docs/ROADMAP.md` 自定义范围的验收**，不是对 `spec/ROADMAP.md` 的验收；后者要求的 Patch、Project Analyzer、Test Runner 仍未完成。
 3. **DSH 路线已由 ADR-0001 定为路线 B**：保留独立运行时，只做 Skills 内容与受控声明式扩展；L2/L3 技术不可达且明确不支持，不再作为验收阻塞项，但任何对外表述不得夸大为“完整 DSH 插件兼容”。
 4. **Phase 1 的 DSH 插件/Skill 证据不在本仓库**：那些证据来自外部 `H:/harness/dsh-upstream`（上游 DSH Fork），不能作为当前公开仓库的能力证明。
-5. **本轮未修改任何业务代码**；矩阵中的未完成项均保持原状。
+5. **本次文档同步未修改任何业务代码**；矩阵中的未完成项均保持原状。
 6. **路线 B 不降低其余总纲目标**：多 Agent、Memory、Sandbox、Docker/自托管、Codex 风格 Windows 工作台仍在范围内，只是按独立运行时实现。
