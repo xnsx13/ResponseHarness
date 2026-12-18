@@ -5,7 +5,9 @@
 - 实现提交：`08bc1ba15c0428d9d8cc67982504443345106d9b`（`feat: add Stage 2 runtime execution engine`）
 - PR：#4（OPEN，2026-12-18，https://github.com/xnsx13/ResponseHarness/pull/4）
 - 实现提交 CI：run `50317516377`（`workflow_dispatch`，Head `08bc1ba15c0428d9d8cc67982504443345106d9b`），**success**；同一 Head 的 check-run `Windows 22 / test and package` 为 success
-- 状态：**Stage 2 Runtime 执行引擎已在分支实现，PR #4 已创建且实现提交 CI 通过；等待 PR 文档提交的 CI 与负责人审查、验收（未合并）**
+- 验收前修订提交：`662aa374c7e72115b2816a6be3cdbe445d3e6ba7`（`fix: serialize task pause transitions and refresh prompt on resume`）
+- 验收前修订 CI：run `50326053117`（`workflow_dispatch`，Head `662aa374c7e72115b2816a6be3cdbe445d3e6ba7`），**success**
+- 状态：**Stage 2 验收前两项专项修订已完成并通过本地与 CI 验证；等待负责人重新审查与验收（PR #4 未合并）**
 - 原则：未完成项与未验证项如实列出，不把未验证内容说成已验证
 
 ## 1. 交付范围
@@ -265,7 +267,9 @@ CI 结果：
 - `pnpm typecheck`：通过；
 - `pnpm format:check`：通过；
 - `pnpm build`：通过；
-- 修订提交与 Windows CI 运行证据：待本轮修订提交推送后回填并复核。
+- 修订提交：`662aa374c7e72115b2816a6be3cdbe445d3e6ba7`
+- 修订提交 Windows CI：run `50326053117`（`workflow_dispatch`，Head `662aa374c7e72115b2816a6be3cdbe445d3e6ba7`，https://github.com/xnsx13/ResponseHarness/actions/runs/50326053117）：**success**；Test、Typecheck、Format check、Build web assets、Build Windows installers、Verify installer artifacts、Install/start/verify/uninstall、Upload Windows artifacts 全部通过；同一 Head 的 check-run `Windows 22 / test and package` 为 success。
+- 修订后文档提交的 CI 以 PR #4 的 checks/运行记录为准。
 
 ## 9. 下一步
 
