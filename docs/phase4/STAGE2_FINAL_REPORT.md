@@ -2,9 +2,10 @@
 
 - 分支：`feature/stage2-runtime`
 - 基线：`main` 的 `361fd18bbe3cb1fef6539ce11d133a97b0155498`（PR #3 合并后）
-- 实现提交：待提交后回填
-- PR / CI：待创建与触发后回填
-- 状态：**Stage 2 Runtime 执行引擎已在分支实现并通过本地验证；等待提交、推送、PR 审查与负责人验收**
+- 实现提交：`08bc1ba15c0428d9d8cc67982504443345106d9b`（`feat: add Stage 2 runtime execution engine`）
+- PR：#4（OPEN，2026-12-18，https://github.com/xnsx13/ResponseHarness/pull/4）
+- 实现提交 CI：run `50317516377`（`workflow_dispatch`，Head `08bc1ba15c0428d9d8cc67982504443345106d9b`），**success**；同一 Head 的 check-run `Windows 22 / test and package` 为 success
+- 状态：**Stage 2 Runtime 执行引擎已在分支实现，PR #4 已创建且实现提交 CI 通过；等待 PR 文档提交的 CI 与负责人审查、验收（未合并）**
 - 原则：未完成项与未验证项如实列出，不把未验证内容说成已验证
 
 ## 1. 交付范围
@@ -159,7 +160,7 @@
 
 ## 5. 测试与验证
 
-本地执行（格式化后最终复跑待记录）：
+本地执行（格式化与文档提交前最终复跑）：
 
 ```bash
 pnpm test
@@ -187,6 +188,12 @@ pnpm build
 - `pnpm build`：通过；
 - 既有配置与安全回归（配置中心 11 项、API 49 项、Agent 27 项、Provider 41 项、工具/恢复等）全部通过。
 
+CI 结果：
+
+- 实现提交 `08bc1ba15c0428d9d8cc67982504443345106d9b` 手动触发 run `50317516377`（https://github.com/xnsx13/ResponseHarness/actions/runs/50317516377）：**success**（Test、Typecheck、Format check、Build web assets、Build Windows installers、Verify installer artifacts、Install/start/verify/uninstall、Upload Windows artifacts 全部通过）；
+- 同一 Head 的 check-run `Windows 22 / test and package`：**success**；
+- PR 期间 workflow 仍只由 `main` push 与 `workflow_dispatch` 触发，PR 不自动产生 checks；PR 最终文档 Head 的 CI 结果以 PR checks/运行记录为准。
+
 未完成 / 未验证：
 
 - 真实 DeepSeek 端到端调用（无可用密钥，仍受 B14 阻塞）；
@@ -213,9 +220,9 @@ pnpm build
 | 统一事件系统 | 完成 | 7 个新事件，持久化与 SSE 分发，向后兼容旧事件 |
 | 实时进度与执行日志 | 完成 | 近似进度（带节流）、结构化脱敏日志、UI 展示 |
 | 任务异常恢复与超时处理 | 完成 | 暂停/排队保留、运行中取消、损坏检查点报错、暂停感知墙钟超时 |
-| 完整测试与安全回归 | 完成（本地） | 250 项（249 通过/1 跳过）；CI 待推送后触发 |
+| 完整测试与安全回归 | 完成（本地 + CI） | 本地 250 项（249 通过/1 跳过）；实现提交 CI run 50317516377 success |
 | 安全边界 | 完成 | Phase 3 边界与 Stage 1 配置中心保持不变 |
-| PR / CI / 负责人验收 | 待进行 | 未合并，等待 PR 审查与 CI 结果 |
+| PR / CI / 负责人验收 | PR 与实现提交 CI 完成；验收待进行 | PR #4 已创建（OPEN）；实现提交 CI success；未合并，等待负责人审查与验收 |
 
 ## 7. 已知限制与风险
 
@@ -231,7 +238,6 @@ pnpm build
 
 ## 8. 下一步
 
-1. 提交并推送 `feature/stage2-runtime`，创建 PR（不自行合并）；
-2. 手动触发 Windows CI（`workflow_dispatch`）并核对测试、类型检查、格式、构建与安装验证结果，回填本报告；
-3. 等待负责人审查与验收；
-4. Stage 3 未获批准前不启动；不创建 Tag/Release，不 force push，不重写历史。
+1. 等待 PR 文档提交的 CI 结果与负责人审查、验收（PR #4 未合并）；
+2. 验收通过并合并后，按既有流程同步 `docs/MASTER_REQUIREMENTS_MATRIX.md` 与 README 状态（不提前计入 `main`）；
+3. Stage 3 未获批准前不启动；不创建 Tag/Release，不 force push，不重写历史。

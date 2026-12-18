@@ -1,6 +1,6 @@
 # Stage 2 Runtime 执行引擎架构
 
-- 状态：Stage 2 分支实现，待负责人审查与验收（未合并）
+- 状态：Stage 2 分支实现，PR #4 待审查与验收（未合并）
 - 分支：`feature/stage2-runtime`
 - 基线：`main` 的 `361fd18bbe3cb1fef6539ce11d133a97b0155498`（PR #3 合并后）
 - 范围：统一任务执行入口、任务生命周期、暂停/恢复、检查点、Provider/Tool 生命周期、事件、进度与日志、Token 统计、异常恢复与超时
