@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { TaskDetail } from "@response-harness/core";
+import type { RuntimeProgress, TaskDetail } from "@response-harness/core";
 import {
   TASK_STATE_LABELS,
   describeErrorHint,
@@ -16,6 +16,16 @@ import { Markdown } from "./Markdown";
 import { StatusBadge } from "./StatusBadge";
 import { ToolCard } from "./ToolCard";
 
+const PHASE_LABELS: Record<RuntimeProgress["phase"], string> = {
+  queued: "排队中",
+  starting: "准备中",
+  model: "模型请求",
+  tool: "工具执行",
+  waiting_approval: "等待审批",
+  paused: "已暂停",
+  finalizing: "收尾中"
+};
+
 function Elapsed({ since }: { since: number }) {
   const [now, setNow] = useState(() => Date.now());
 
@@ -28,10 +38,13 @@ function Elapsed({ since }: { since: number }) {
 }
 
 export function TaskItem({ task }: { task: TaskDetail }) {
-  const { stop } = useHarness();
+  const { stop, pauseTask, resumeTask, startTask } = useHarness();
   const active = isActiveState(task.state);
   const pendingApprovals = task.approvals.filter((approval) => approval.status === "pending");
   const hasOutput = task.parts.length > 0 || task.changes.length > 0;
+  const paused = task.state === "paused";
+  const pausing = task.state === "pausing";
+  const progress = task.progress;
 
   return (
     <div className="task">
@@ -45,11 +58,41 @@ export function TaskItem({ task }: { task: TaskDetail }) {
           <StatusBadge status={uiStatusFor(task.state)} />
           <span className="message-status-text">{TASK_STATE_LABELS[task.state]}</span>
           <time className="message-time">{formatClock(task.createdAt)}</time>
+          {task.state === "running" ? (
+            <button
+              type="button"
+              className="button button-small"
+              onClick={() => void pauseTask(task.id)}
+            >
+              <Icon name="pause" />
+              暂停
+            </button>
+          ) : null}
+          {paused ? (
+            <button
+              type="button"
+              className="button button-primary button-small"
+              onClick={() => void resumeTask(task.id)}
+            >
+              <Icon name="play" />
+              继续
+            </button>
+          ) : null}
+          {task.state === "queued" ? (
+            <button
+              type="button"
+              className="button button-primary button-small"
+              onClick={() => void startTask(task.id)}
+            >
+              <Icon name="play" />
+              启动
+            </button>
+          ) : null}
           {active ? (
             <button
               type="button"
               className="button button-danger button-small"
-              onClick={() => void stop()}
+              onClick={() => void stop(task.id)}
             >
               <Icon name="stop" />
               停止
@@ -81,10 +124,41 @@ export function TaskItem({ task }: { task: TaskDetail }) {
           <ChangeCard key={change.id} taskId={task.id} change={change} />
         ))}
 
-        {active && !hasOutput ? (
+        {active && progress ? (
+          <div
+            className="task-progress"
+            role="progressbar"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={progress.percent}
+            aria-label={`执行进度 ${progress.percent}%`}
+          >
+            <div className="task-progress-head">
+              <span>
+                {PHASE_LABELS[progress.phase]} · {progress.percent}%
+              </span>
+              <span>
+                第 {progress.currentStep}/{progress.maxSteps} 步 · {progress.toolCalls} 次工具调用
+              </span>
+            </div>
+            <div className="task-progress-track">
+              <div
+                className="task-progress-fill"
+                style={{ width: `${Math.max(0, Math.min(100, progress.percent))}%` }}
+              />
+            </div>
+            {progress.message ? <p className="task-progress-note">{progress.message}</p> : null}
+          </div>
+        ) : null}
+
+        {paused ? (
+          <p className="notice notice-warn">任务已暂停，可点击「继续」从检查点恢复。</p>
+        ) : null}
+
+        {active && !hasOutput && !paused && !pausing ? (
           <div className="thinking" role="status" aria-live="polite">
             <span className="spinner" aria-hidden="true" />
-            <span>正在运行…</span>
+            <span>{task.state === "waiting_approval" ? "等待审批…" : "正在运行…"}</span>
             <span className="thinking-elapsed">
               <Elapsed since={task.createdAt} />
             </span>
@@ -95,12 +169,31 @@ export function TaskItem({ task }: { task: TaskDetail }) {
           <p className="notice">模型没有返回文本内容。</p>
         ) : null}
 
+        {task.logs.length > 0 ? (
+          <details className="task-logs">
+            <summary>执行日志（{task.logs.length}）</summary>
+            <ul>
+              {task.logs.slice(-50).map((entry, index) => (
+                <li key={`${entry.ts}-${index}`} className={`task-log-${entry.level}`}>
+                  <time>{formatClock(entry.ts)}</time>
+                  <span>{entry.message}</span>
+                </li>
+              ))}
+            </ul>
+          </details>
+        ) : null}
+
         {!active ? (
           <footer className="message-foot">
             <span>{task.steps} 步</span>
             <span>{task.toolCalls} 次工具调用</span>
             <span>{task.modelRequests} 次模型请求</span>
-            <span>{task.usage.totalTokens} tokens</span>
+            <span>
+              {task.usage.totalTokens} tokens
+              {task.usageStats.unreportedRequests > 0
+                ? `（${task.usageStats.unreportedRequests} 次请求未上报用量）`
+                : ""}
+            </span>
             <span>{formatDuration(task.durationMs ?? 0)}</span>
           </footer>
         ) : null}

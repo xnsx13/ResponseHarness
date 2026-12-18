@@ -11,6 +11,8 @@ const PATHS: Record<string, string> = {
   close: "M6 6l12 12M18 6 6 18",
   send: "M4 12 20 4l-6 16-2.5-6.5L4 12Z",
   stop: "M7 7h10v10H7z",
+  play: "M8 5v14l11-7-11-7Z",
+  pause: "M9 5v14M15 5v14",
   copy: "M9 9h10v10H9zM5 15V5h10",
   check: "M5 12.5 10 17l9-10",
   chevronDown: "M6 9l6 6 6-6",

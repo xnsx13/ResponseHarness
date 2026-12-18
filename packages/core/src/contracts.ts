@@ -9,6 +9,7 @@ import type {
   ToolErrorInfo,
   ToolPolicy
 } from "./types.js";
+import type { RuntimeProgress, TaskLogEntry, UsageStats } from "./runtime.js";
 
 /* Workspaces and files */
 
@@ -119,9 +120,12 @@ export interface CreateTaskRequest {
   modelId?: string;
   agentId?: string;
   options?: TaskOptions;
+  /** Defaults to true. When false the task stays queued until POST /start. */
+  autoStart?: boolean;
 }
 
-export type TaskState = "queued" | "running" | "waiting_approval" | TaskStatus;
+export type TaskState =
+  "queued" | "running" | "waiting_approval" | "pausing" | "paused" | TaskStatus;
 
 export interface TaskInfo {
   id: string;
@@ -137,6 +141,10 @@ export interface TaskInfo {
   finishedAt: number | null;
   budget: AgentBudget;
   lastSeq: number;
+  /** True between a pause request and the checkpointed paused state. */
+  pauseRequested?: boolean;
+  pausedAt?: number | null;
+  resumedAt?: number | null;
 }
 
 export type TaskPart =
@@ -173,6 +181,9 @@ export interface TaskDetail extends TaskInfo {
   stopReason?: string;
   error?: ToolErrorInfo;
   usage: AgentResult["usage"];
+  usageStats: UsageStats;
+  progress: RuntimeProgress;
+  logs: TaskLogEntry[];
   steps: number;
   toolCalls: number;
   modelRequests: number;
@@ -186,9 +197,16 @@ export interface SessionDetail extends SessionInfo {
 /* Events */
 
 export type TaskEventType =
+  | "task.created"
   | "task.queued"
   | "task.started"
   | "task.state"
+  | "task.paused"
+  | "task.resumed"
+  | "task.progress"
+  | "task.log"
+  | "task.checkpoint"
+  | "usage.updated"
   | "message.delta"
   | "message.completed"
   | "tool.created"

@@ -28,7 +28,13 @@ import { toast } from "../lib/toast";
 
 export type View = "chat" | "files" | "changes" | "settings";
 
-const ACTIVE_STATES = new Set<TaskState>(["queued", "running", "waiting_approval"]);
+const ACTIVE_STATES = new Set<TaskState>([
+  "queued",
+  "running",
+  "waiting_approval",
+  "pausing",
+  "paused"
+]);
 const STORAGE_KEY = "response-harness:ui:v2";
 
 interface State {
@@ -253,7 +259,10 @@ interface HarnessContextValue {
   runningTaskId: string | null;
   reload(): Promise<void>;
   send(text: string): Promise<void>;
-  stop(): Promise<void>;
+  stop(taskId?: string): Promise<void>;
+  pauseTask(taskId: string): Promise<void>;
+  resumeTask(taskId: string): Promise<void>;
+  startTask(taskId: string): Promise<void>;
   newSession(): void;
   selectSession(sessionId: string): void;
   deleteSession(sessionId: string): Promise<void>;
@@ -414,13 +423,40 @@ export function HarnessProvider({ children }: { children: ReactNode }) {
     [attach]
   );
 
-  const stop = useCallback(async () => {
-    const running = stateRef.current.tasks.find((task) => ACTIVE_STATES.has(task.state));
+  const stop = useCallback(async (taskId?: string) => {
+    const running =
+      taskId === undefined
+        ? stateRef.current.tasks.find((task) => ACTIVE_STATES.has(task.state))
+        : stateRef.current.tasks.find((task) => task.id === taskId);
     if (!running) return;
     try {
       await api.cancelTask(running.id);
     } catch (error) {
       toast(`取消失败：${describeError(error)}`);
+    }
+  }, []);
+
+  const pauseTask = useCallback(async (taskId: string) => {
+    try {
+      await api.pauseTask(taskId);
+    } catch (error) {
+      toast(`暂停失败：${describeError(error)}`);
+    }
+  }, []);
+
+  const resumeTask = useCallback(async (taskId: string) => {
+    try {
+      await api.resumeTask(taskId);
+    } catch (error) {
+      toast(`恢复失败：${describeError(error)}`);
+    }
+  }, []);
+
+  const startTask = useCallback(async (taskId: string) => {
+    try {
+      await api.startTask(taskId);
+    } catch (error) {
+      toast(`启动失败：${describeError(error)}`);
     }
   }, []);
 
@@ -518,6 +554,9 @@ export function HarnessProvider({ children }: { children: ReactNode }) {
       reload,
       send,
       stop,
+      pauseTask,
+      resumeTask,
+      startTask,
       newSession: () => {
         detachAll();
         dispatch({ type: "session/selected", sessionId: null });
@@ -552,6 +591,9 @@ export function HarnessProvider({ children }: { children: ReactNode }) {
       reload,
       send,
       stop,
+      pauseTask,
+      resumeTask,
+      startTask,
       detachAll,
       selectSession,
       deleteSession,

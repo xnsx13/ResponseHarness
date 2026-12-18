@@ -35,7 +35,13 @@ export function dateGroup(timestamp: number, now = Date.now()): DateGroup {
 }
 
 export function isActiveState(state: TaskState): boolean {
-  return state === "queued" || state === "running" || state === "waiting_approval";
+  return (
+    state === "queued" ||
+    state === "running" ||
+    state === "waiting_approval" ||
+    state === "pausing" ||
+    state === "paused"
+  );
 }
 
 export function uiStatusFor(state: TaskState): UiStatus {
@@ -46,6 +52,7 @@ export function uiStatusFor(state: TaskState): UiStatus {
     case "failed":
       return "error";
     case "cancelled":
+    case "paused":
       return "stopped";
     case "timed_out":
       return "timeout";
@@ -97,6 +104,8 @@ export const TASK_STATE_LABELS: Record<TaskState, string> = {
   queued: "排队中",
   running: "运行中",
   waiting_approval: "等待审批",
+  pausing: "暂停中",
+  paused: "已暂停",
   completed: "已完成",
   max_steps: "达到最大步数",
   max_tool_calls: "达到最大工具调用数",

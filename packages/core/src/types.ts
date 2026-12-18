@@ -172,6 +172,8 @@ export interface AgentResult {
   toolCalls: number;
   modelRequests: number;
   usage: TokenUsage;
+  /** Number of model requests whose provider reported token usage. */
+  usageReportedRequests: number;
   toolCallRecords: ToolCallRecord[];
   changes: FileChange[];
   startedAt: number;

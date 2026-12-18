@@ -1,9 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   Agent,
+  AgentPausedSignal,
   DEFAULT_SYSTEM_PROMPT,
   HarnessError,
   ToolRegistry,
+  type AgentCheckpointState,
   type ApprovalRequest,
   type ModelProvider
 } from "@response-harness/core";
@@ -536,5 +538,57 @@ describe("Agent", () => {
     }).run("go");
 
     expect(result.usage).toEqual({ inputTokens: 30, outputTokens: 12, totalTokens: 42 });
+  });
+
+  it("uses the current system prompt when resuming from a checkpoint", async () => {
+    const provider = scriptedProvider([assistantText("Done with the new prompt.")]);
+    const agent = new Agent({
+      provider,
+      tools: new ToolRegistry(),
+      systemPrompt: "NEW SYSTEM PROMPT"
+    });
+    const initialState: AgentCheckpointState = {
+      messages: [
+        { role: "system", content: "OLD SYSTEM PROMPT" },
+        { role: "user", content: "history user" },
+        { role: "assistant", content: null, tool_calls: [toolCall("call-1", "echo", {})] },
+        { role: "tool", tool_call_id: "call-1", content: '{"ok":true,"output":"x"}' }
+      ],
+      steps: 1,
+      toolCalls: 1,
+      modelRequests: 1,
+      totalTokens: 0,
+      usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 },
+      usageReportedRequests: 0,
+      toolCallRecords: [],
+      changes: [],
+      answer: "",
+      finishReason: "tool_calls",
+      activeElapsedMs: 5
+    };
+
+    const result = await agent.run("original prompt", { initialState });
+
+    expect(result.status).toBe("completed");
+    expect(result.answer).toBe("Done with the new prompt.");
+    const messages = provider.calls[0]?.messages ?? [];
+    expect(messages.filter((message) => message.role === "system")).toEqual([
+      { role: "system", content: "NEW SYSTEM PROMPT" }
+    ]);
+    expect(messages.slice(0, initialState.messages.length)).toEqual([
+      { role: "system", content: "NEW SYSTEM PROMPT" },
+      ...initialState.messages.slice(1)
+    ]);
+    expect(messages.some((message) => message.content?.includes("OLD SYSTEM PROMPT"))).toBe(false);
+  });
+
+  it("stops at the boundary when onBoundary returns paused", async () => {
+    const provider = scriptedProvider([assistantText("never called")]);
+    const agent = new Agent({ provider, tools: new ToolRegistry() });
+
+    await expect(agent.run("pause me", { onBoundary: () => "paused" })).rejects.toBeInstanceOf(
+      AgentPausedSignal
+    );
+    expect(provider.calls).toHaveLength(0);
   });
 });

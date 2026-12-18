@@ -1967,3 +1967,88 @@ textarea {
     flex-direction: column;
   }
 }
+
+/* Stage 2 runtime progress and execution logs */
+
+.task-progress {
+  margin: 10px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-1);
+}
+
+.task-progress-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 12px;
+  color: var(--text-1);
+  font-size: 12px;
+}
+
+.task-progress-track {
+  height: 6px;
+  margin-top: 8px;
+  border-radius: 999px;
+  background: var(--bg-3);
+  overflow: hidden;
+}
+
+.task-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+  transition: width 0.2s ease;
+}
+
+.task-progress-note {
+  margin: 6px 0 0;
+  color: var(--text-2);
+  font-size: 12px;
+}
+
+.task-logs {
+  margin: 10px 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-1);
+  font-size: 12px;
+}
+
+.task-logs summary {
+  padding: 8px 12px;
+  color: var(--text-1);
+  cursor: pointer;
+}
+
+.task-logs ul {
+  max-height: 220px;
+  margin: 0;
+  padding: 0 12px 10px;
+  overflow: auto;
+  list-style: none;
+}
+
+.task-logs li {
+  display: flex;
+  gap: 8px;
+  padding: 3px 0;
+  color: var(--text-1);
+  border-top: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+
+.task-logs time {
+  flex: none;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.task-log-warn {
+  color: var(--warn);
+}
+
+.task-log-error {
+  color: var(--danger);
+}

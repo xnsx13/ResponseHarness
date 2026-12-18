@@ -36,7 +36,8 @@ import { EventHub } from "./events.js";
 import { createFileKeyStore, type KeyCodec } from "./keystore.js";
 import { isLoopbackAddress } from "./loopback.js";
 import { ModelRegistry } from "./models.js";
-import { TaskRunner } from "./runner.js";
+import { RuntimeEngine } from "./runtime/runtime-engine.js";
+import { ACTIVE_TASK_STATES } from "./runtime/task-lifecycle.js";
 import {
   agentConfigInputSchema,
   approvalSchema,
@@ -64,7 +65,7 @@ import {
 } from "./workspaces.js";
 
 const execFileAsync = promisify(execFile);
-const ACTIVE_STATES = new Set<TaskState>(["queued", "running", "waiting_approval"]);
+const ACTIVE_STATES = ACTIVE_TASK_STATES;
 const HEARTBEAT_MS = 15_000;
 
 export interface BuildAppOptions {
@@ -112,6 +113,8 @@ const STATUS_BY_CODE: Record<ErrorCode, number> = {
   budget_exceeded: 429,
   task_timeout: 504,
   task_cancelled: 499,
+  task_invalid_state: 409,
+  task_checkpoint_invalid: 409,
   internal: 500
 };
 
@@ -194,7 +197,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   const gitAvailable = options.gitAvailable ?? (await probeGit(settings.gitPath));
   const config = new ConfigService(store, models, settings, { gitAvailable });
   await config.seed();
-  const runner = new TaskRunner({ settings, store, hub, models, config, gitAvailable });
+  const runner = new RuntimeEngine({ settings, store, hub, models, config, gitAvailable });
   await runner.recoverInterrupted();
 
   const app = Fastify({
@@ -494,7 +497,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     const id = param(request, "id");
     const session = store.getSession(id);
     if (!session) throw new HarnessError("not_found", "The session does not exist.");
-    for (const task of store.listTasks(id)) runner.cancel(task.id);
+    for (const task of store.listTasks(id)) await runner.cancelTask(task.id);
     await store.deleteSession(id);
     return reply.code(204).send();
   });
@@ -533,10 +536,16 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
       budget: clampBudget(settings.budget, body.options)
     });
     await store.save();
-    await store.appendEvent(task.id, "task.queued", { prompt: task.prompt });
-    runner.start(task);
+    await runner.announceCreated(task);
+    if (body.autoStart !== false) runner.start(task);
     return reply.code(201).send(task);
   });
+
+  app.post("/api/v1/tasks/:id/start", async (request) => runner.startTask(param(request, "id")));
+
+  app.post("/api/v1/tasks/:id/pause", async (request) => runner.pauseTask(param(request, "id")));
+
+  app.post("/api/v1/tasks/:id/resume", async (request) => runner.resumeTask(param(request, "id")));
 
   app.get("/api/v1/tasks/:id", async (request): Promise<TaskDetail> =>
     detailOf(requireTask(param(request, "id")))
@@ -549,22 +558,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
 
   app.post("/api/v1/tasks/:id/cancel", async (request) => {
     const task = requireTask(param(request, "id"));
-    const cancelled = runner.cancel(task.id);
-    if (!cancelled && ACTIVE_STATES.has(task.state)) {
-      // The task is not running in this process any more; close it explicitly.
-      await store.updateTask(task.id, { state: "cancelled", finishedAt: Date.now() });
-      await store.appendEvent(task.id, "task.finished", {
-        status: "cancelled",
-        answer: "",
-        stopReason: "Stopped: the task was cancelled.",
-        usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 },
-        steps: 0,
-        toolCalls: 0,
-        modelRequests: 0,
-        durationMs: 0
-      });
-    }
-    return { cancelled: true, state: store.getTask(task.id)?.state ?? task.state };
+    return runner.cancelTask(task.id);
   });
 
   app.post("/api/v1/tasks/:id/approvals", async (request) => {
