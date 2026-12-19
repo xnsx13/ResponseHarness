@@ -11,11 +11,13 @@ An independently implemented AI coding harness. V0.2 是**本机可信开发**�
 - [配置与数据目录](docs/CONFIGURATION.md)
 - [常见问题排查](docs/TROUBLESHOOTING.md)
 - [开发者贡献指南](CONTRIBUTING.md) · [架构说明](docs/ARCHITECTURE.md) · [安全策略](SECURITY.md)
-- [依赖许可证汇总](docs/DEPENDENCIES.md) · [Roadmap](docs/ROADMAP.md)
+- [依赖许可证汇总](docs/DEPENDENCIES.md) · [阶段路线图](docs/MASTER_ROADMAP.md) · [Roadmap（历史）](docs/ROADMAP.md)
 
 ## 功能状态
 
-已实现并经 Windows CI 验证（Phase 1/2/3、Stage 1 配置中心与 Stage 2 Runtime 已合并至 main；Stage 3 扩展基础在当前阶段 PR 中）：
+已实现并经 Windows CI 验证（Phase 1/2/3、Stage 1 配置中心与 Stage 2 Runtime 已合并至 main；Stage 3 扩展基础在 PR #5 验收中，未合并）：
+
+阶段顺序（正式基线，详见 [MASTER_ROADMAP](docs/MASTER_ROADMAP.md)）：Stage 1 统一配置中心与 Provider 架构（已完成并合并）→ Stage 2 Runtime 执行引擎（已完成并合并）→ Stage 3 扩展基础（PR #5 验收中）→ Stage 4 Plugins 增强 → Stage 5 MCP 增强 → Stage 6 Workflow → Stage 7 Multi-Agent → Stage 8 Memory → Stage 9 Sandbox → Stage 10 DSH-Purge 内置功能套件 → Stage 11 Codex 级 Windows 桌面工作台 → Stage 12 Docker、自托管与部署体系 → Stage 13 稳定性、正式发布与开源生态。Stage 4–13 均未开始，后续阶段严格按编号与验收推进。
 
 - 桌面安装包、免安装版、首次启动、健康检查与静默卸载（GitHub Actions）
 - 统一配置中心：Prompt、Agent、Tool、Workflow、Model 可配置并校验
@@ -24,11 +26,14 @@ An independently implemented AI coding harness. V0.2 是**本机可信开发**�
 - 流式任务、事件重放、审批、变更接受/回滚、文件浏览编辑、只读 Git
 - 工作区路径约束、凭据文件屏蔽、命令审批、预算与超时
 - Stage 2 Runtime：统一任务生命周期（创建/启动/暂停/恢复/取消）、检查点与跨重启恢复、Provider 网关超时/取消/错误归一化、工具生命周期与标准结果、Token 用量统计、统一进度/日志事件
-- Stage 3 扩展基础（路线 B）：Skills 内容发现（`.agents/skills`、`.dsh/skills`）、受控声明式 Plugins、独立 MCP stdio 客户端；贡献工具进入统一 Tool 配置与审批流程
+- Stage 3 扩展基础（路线 B）：Skills 内容发现（`.agents/skills`、`.dsh/skills`）、受控声明式 Plugins（新发现默认禁用，明确启用并通过校验后生效）、独立 MCP stdio 客户端；贡献工具进入统一 Tool 配置与审批流程；不包含 Cordis L2/L3，MCP 不是安全沙箱
 
-暂未实现（详见 [Roadmap](docs/ROADMAP.md)）：
+暂未实现（详见 [阶段路线图](docs/MASTER_ROADMAP.md)，Stage 4–13 均未开始）：
 
-- Cordis 插件模块与 DSH L2/L3 兼容、插件市场、远程/SSE MCP、MCP 资源读取工具
+- 扩展增强：Plugins 插件系统增强（Stage 4）、MCP 远程/SSE 与资源读取（Stage 5）
+- 工作流执行引擎、Multi-Agent、Memory 与 Sandbox 安全执行环境（Stage 6–9）
+- DSH-Purge 内置功能套件、Codex 级 Windows 工作台、Docker/自托管与正式发布/开源生态（Stage 10–13）
+- Cordis 插件模块与 DSH L2/L3 兼容、插件市场、MCP 安全沙箱（路线 B 明确不支持/不由 MCP 提供）
 - 多用户认证、租户隔离、公共沙箱与资源配额
 - Git 写操作（提交、分支、冲突处理）
 - 结构化测试运行器、项目分析器、补丁式编辑预览
@@ -96,7 +101,7 @@ mkdir -p workspaces/demo && printf 'export const hello = () => "hello";\n' > wor
 
 Workflow 本阶段只保存并校验步骤/依赖，不执行多 Agent 流程。Prompt 支持 `{{workspace}}`、`{{task}}`、`{{model}}`、`{{date}}` 变量。Tool 风险只能上调，不能降低，也不能绕过命令审批。
 
-「扩展」页签提供路线 B 扩展入口：Skills 从项目/用户 `.agents/skills`、`.dsh/skills` 发现 SKILL.md；Plugins 只解析声明式 `plugin.json`（不加载插件代码 / Cordis / L2/L3）；MCP 使用独立 stdio 客户端，MCP 工具默认 L2 并需审批。扩展配置保存在 `store.json` 的 `extensions` 节，变更写入 `data/extensions-audit.jsonl`。
+「扩展」页签提供路线 B 扩展入口（Stage 3，PR #5 验收中）：Skills 从项目/用户 `.agents/skills`、`.dsh/skills` 发现 SKILL.md；Plugins 只解析声明式 `plugin.json`（不加载插件代码 / Cordis / L2/L3），**新发现 Plugin 默认处于 `discovered`（禁用），必须由用户明确启用并通过 manifest、权限与风险底线校验后，才注入 Prompt 或注册工具别名**，禁用/卸载后立即失效并写审计；MCP 使用独立 stdio 客户端，MCP 工具默认 L2 并需审批，但 MCP 不是安全沙箱。扩展配置保存在 `store.json` 的 `extensions` 节，变更（发现/启用/禁用/失败）写入 `data/extensions-audit.jsonl`。
 
 详细说明：[配置中心架构](docs/phase4/CONFIG_CENTER_ARCHITECTURE.md)、[DeepSeek 配置](docs/phase4/DEEPSEEK_SETUP.md)、[Provider 适配器指南](docs/phase4/PROVIDER_ADAPTER_GUIDE.md)。
 

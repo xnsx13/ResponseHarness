@@ -1,7 +1,8 @@
 # Stage 3 扩展基础架构：Skills / Plugins / MCP（路线 B）
 
-- 状态：分支实现（`feature/stage3-extensions`），PR #5 待审查与验收（未合并）
+- 状态：分支实现（`feature/stage3-extensions`），PR #5 审查与验收中（未合并）；Plugin 默认禁用与阶段编号验收修复已纳入分支，等待重新验收
 - 基线：`main` 的 `b24ea75987fc61b6a744506b4d29817eac5afe9f`（PR #4 / Stage 2 Runtime 合并后）
+- 正式阶段定位：按 `docs/MASTER_ROADMAP.md` 正式编号为 **Stage 3 扩展基础**；Stage 1 配置中心与 Stage 2 Runtime 已完成合并，Stage 4+ 未开始
 - 兼容边界：[ADR-0001](../adr/ADR-0001-dsh-compatibility-route-b.md) 路线 B
 - 范围：Skills 内容发现与调用、声明式 Plugin manifest、独立 MCP stdio Client Manager、扩展工具接入统一 Tool/配置/审批体系
 
@@ -19,6 +20,7 @@
 - 不加载第三方 Cordis 插件代码模块，不提供 `ctx`、服务注入、生命周期或 UI 扩展（L2/L3 不支持）；
 - 不承诺 DSH Profile/Bundle、插件市场或任意第三方 DSH 插件即插即用；
 - 不执行 Skill 中的脚本或代码，Skill 仅作为受控只读内容通过 `skill` 工具加载；
+- MCP 只是受审批约束的外部工具接入，不是安全沙箱；进程隔离、资源/网络出口与秘密隔离属于后续 Stage 9；
 - 不实现多 Agent、Memory、Sandbox、Workflow 执行器、Docker/云部署；
 - 不改变 Stage 1 配置中心既有契约（Prompt/Agent/Tool/Workflow 结构与 API），不重写 Stage 2 Runtime。
 
@@ -101,18 +103,23 @@
 }
 ```
 
-### 4.2 权限与贡献校验
+### 4.2 发现、启用状态与贡献校验
 
+- **发现与启用分离**：Snapshot/API 中 Plugin 状态为 `discovered`、`enabled`、`disabled`、`invalid`（manifest 校验失败）。
+  - 全新配置或旧 `store.json` 未记录该 Plugin 时一律为 `discovered`（禁用），**不会**自动注入 Prompt、注册工具别名或写入 Tool 目录/Agent allowlist；
+  - 只有 `store.json.extensions.plugins[id] === true` 才是 `enabled`；显式 `false` 为 `disabled`；非法 manifest 为 `invalid`（即使旧配置有记录也不产生任何贡献）。
 - 支持的权限仅有 `prompt:append` 与 `tool:alias`。
 - 声明 `prompts` 必须具有 `prompt:append`；声明 `tools` 必须具有 `tool:alias`，否则整个 manifest 被拒绝并记录问题。
-- Prompt 贡献：插件内 id 唯一，单条 ≤4000 字符，单插件总长 ≤16000 字符；启用插件时追加到系统提示词的独立分区 `## Enabled plugin instructions`，并标注插件名/id（总长上限 24000 字符）。
+- Prompt 贡献：插件内 id 唯一，单条 ≤4000 字符，单插件总长 ≤16000 字符；仅启用插件追加到系统提示词的独立分区 `## Enabled plugin instructions`，并标注插件名/id（总长上限 24000 字符）。
 - 工具贡献（只读声明式别名）：
   - `extends` 必须指向当前启用的内置工具；别名不能与内置工具、`skill` 或先前插件别名冲突；
   - 参数 Schema 与校验/执行逻辑复用目标内置工具，不引入新执行代码；
   - 风险等级缺省继承目标工具；若声明则只能 ≥ 目标工具，禁止降低风险；
   - 别名进入统一 Tool 目录（`origin: "plugin"`），可被 Agent allowlist 纳入或排除，Tool 配置只能进一步上调风险/启停。
 - 插件 id 高优先级（项目级先于用户级）生效；重复 id 的低优先级 manifest 被忽略并记录问题。
-- 执行时实时校验插件启用状态与磁盘 manifest 是否仍提供该工具，禁用或卸载后运行中任务的后续调用立即返回 `tool_denied`，不会触碰目标工具副作用。
+- **明确启用流程**：通过 UI 或 `PUT /api/v1/extensions/plugins/:id { enabled: true }` 启用时，重新扫描并校验 manifest、权限、别名目标与风险底线；校验通过才写入 `true`、记录 `plugin.enable` 审计并生效；校验失败保持禁用（若旧配置为 `true` 则回写为 `false`）、记录 `plugin.enable_failed` 审计并返回 `config_invalid` 错误信息。
+- **审计事件区分**：首次发现写 `plugin.discovered`（detail 标注 `status=discovered` 或 `status=invalid`）；明确启停写 `plugin.enable`/`plugin.disable`；启用失败写 `plugin.enable_failed`；不删除既有配置与审计历史。
+- 执行时实时校验插件启用状态（必须显式为 `true`）与磁盘 manifest 是否仍提供该工具，禁用或卸载后运行中任务的后续调用立即返回 `tool_denied`，不会触碰目标工具副作用。
 
 ## 5. 独立 MCP Client Manager
 
@@ -126,7 +133,7 @@
 ### 5.2 发现与风险映射
 
 - MCP 工具模型可见名固定为 `mcp__<serverId>__<slug(remoteName)>`，超长或冲突时追加 SHA-256 短哈希；保留 `remoteName` 用于实际 `tools/call`。
-- 所有 MCP 工具基础风险映射固定为 **`L2`**（不信任服务器自报的只读提示）；Tool 配置只能上调，不能降低。`ask` 策略下每次调用都需要审批，且按既有规则 L2 工具不会持久化 `allow_always`。
+- 所有 MCP 工具基础风险映射固定为 **`L2`**（不信任服务器自报的只读提示）；Tool 配置只能上调，不能降低。`ask` 策略下每次调用都需要审批，且按既有规则 L2 工具不会持久化 `allow_always`。MCP 接入不是安全沙箱，进程与网络隔离/出口策略/秘密隔离属于 Stage 9。
 - 资源通过 `resources/list` 发现并显示在扩展快照/UI，本阶段不提供资源读取或资源注入工具。
 - 服务器 `tools/call` 结果为 `isError: true` 时转换为 `ok: false` / `tool_failed`；文本、resource、image/audio 占位与 `structuredContent` 被标准化为模型可见文本。
 
@@ -167,13 +174,13 @@
 | `POST /api/v1/extensions/refresh` | 手动重新扫描/连接；body `{ workspaceId? }` |
 | `GET /api/v1/extensions/audit?limit=` | 最近扩展审计记录（配置变更、启停、MCP 增删改） |
 | `PUT /api/v1/extensions/skills/:name?workspace=` | 启停 Skill：`{ enabled }` |
-| `PUT /api/v1/extensions/plugins/:id?workspace=` | 启停 Plugin：`{ enabled }` |
+| `PUT /api/v1/extensions/plugins/:id?workspace=` | 启停 Plugin：`{ enabled }`；`true` 时重新校验 manifest/权限/风险并写 `plugin.enable`，失败保持禁用并返回 `config_invalid` |
 | `POST /api/v1/extensions/mcp` | 新增 MCP 服务器，返回更新后的扩展快照（201） |
 | `PUT /api/v1/extensions/mcp/:id` | 更新 MCP 服务器（连接参数变化会重连） |
 | `DELETE /api/v1/extensions/mcp/:id` | 删除 MCP 服务器并关闭连接 |
 
-- 审计写入 `data/extensions-audit.jsonl`（JSONL，敏感模式经 `redactSecrets` 处理，启动时加载最近 500 条）。
-- 配置中心新增「扩展」页签：展示技能来源/版本/冲突/问题与启停、插件权限/贡献/启停、MCP 连接状态/工具/资源与增删改；不做插件 UI 注入。
+- 审计写入 `data/extensions-audit.jsonl`（JSONL，敏感模式经 `redactSecrets` 处理，启动时加载最近 500 条）；Plugin 审计动作区分 `plugin.discovered`、`plugin.enable`、`plugin.disable`、`plugin.enable_failed`/`plugin.disable_failed`。
+- 配置中心新增「扩展」页签：展示技能来源/版本/冲突/问题与启停、插件状态（已发现未启用/已启用/已禁用/校验失败）/权限/贡献/问题与明确启用、MCP 连接状态/工具/资源与增删改；Plugin 默认禁用并有提示，非法 manifest 不可启用；不做插件 UI 注入。
 - 扩展工具同步出现在 `/api/v1/config` 的 `tools`（新增 `origin: builtin | skill | plugin | mcp`），可在 Tool 页签启停或上调风险。
 
 ## 8. 已知限制

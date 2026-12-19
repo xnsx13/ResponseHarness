@@ -43,9 +43,37 @@ export interface DiscoveredPlugin {
   issues: string[];
 }
 
+/** A manifest that was found on disk but failed strict validation. */
+export interface InvalidPlugin {
+  id: string;
+  name: string;
+  source: PluginSource;
+  location: string;
+  message: string;
+}
+
 export interface PluginScanResult {
   plugins: DiscoveredPlugin[];
+  invalidPlugins: InvalidPlugin[];
   issues: PluginScanIssue[];
+}
+
+function invalidPluginIdentity(raw: unknown, entryName: string): { id: string; name: string } {
+  const record =
+    raw !== null && typeof raw === "object" && !Array.isArray(raw)
+      ? (raw as Record<string, unknown>)
+      : null;
+  const rawId = record && typeof record.id === "string" ? record.id.trim() : "";
+  const slug = entryName
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]+/g, "-")
+    .replace(/^[^a-z0-9]+/, "")
+    .slice(0, 48);
+  const id = /^[a-z0-9][a-z0-9._-]{0,63}$/.test(rawId)
+    ? rawId
+    : `invalid-${slug || "plugin"}`.slice(0, 64);
+  const rawName = record && typeof record.name === "string" ? record.name.trim().slice(0, 100) : "";
+  return { id, name: rawName || rawId || entryName };
 }
 
 async function safeStat(target: string): Promise<Awaited<ReturnType<typeof fs.lstat>> | null> {
@@ -66,6 +94,7 @@ interface RootSpec {
 interface ScanContext {
   builtin: Map<string, BuiltinToolInfo>;
   issues: PluginScanIssue[];
+  invalidPlugins: InvalidPlugin[];
   reservedNames: Set<string>;
   seenIds: Set<string>;
 }
@@ -243,11 +272,19 @@ async function scanRoot(root: RootSpec, context: ScanContext): Promise<Discovere
     try {
       raw = JSON.parse(await fs.readFile(manifestFile, "utf8")) as unknown;
     } catch (error) {
+      const message = `Invalid plugin.json: ${(error as Error).message}`;
       context.issues.push({
         kind: "plugin",
         source: root.source,
         location,
-        message: `Invalid plugin.json: ${(error as Error).message}`
+        message
+      });
+      const identity = invalidPluginIdentity(null, entry.name);
+      context.invalidPlugins.push({
+        ...identity,
+        source: root.source,
+        location,
+        message
       });
       continue;
     }
@@ -255,6 +292,13 @@ async function scanRoot(root: RootSpec, context: ScanContext): Promise<Discovere
     if (!validated.ok) {
       context.issues.push({
         kind: "plugin",
+        source: root.source,
+        location,
+        message: validated.message
+      });
+      const identity = invalidPluginIdentity(raw, entry.name);
+      context.invalidPlugins.push({
+        ...identity,
         source: root.source,
         location,
         message: validated.message
@@ -311,6 +355,7 @@ export async function scanPlugins(options: {
   const context: ScanContext = {
     builtin,
     issues: [],
+    invalidPlugins: [],
     reservedNames: new Set(),
     seenIds: new Set()
   };
@@ -319,5 +364,6 @@ export async function scanPlugins(options: {
     plugins.push(...(await scanRoot(root, context)));
   }
   plugins.sort((left, right) => left.id.localeCompare(right.id));
-  return { plugins, issues: context.issues };
+  context.invalidPlugins.sort((left, right) => left.id.localeCompare(right.id));
+  return { plugins, invalidPlugins: context.invalidPlugins, issues: context.issues };
 }

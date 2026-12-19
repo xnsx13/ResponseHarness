@@ -5,6 +5,7 @@ import { z } from "zod";
 import {
   HarnessError,
   redactSecrets,
+  riskRank,
   type ExtensionAuditEntry,
   type ExtensionIssue,
   type ExtensionSnapshot,
@@ -12,9 +13,9 @@ import {
   type McpServerInput,
   type McpServerUpdateInput,
   type McpServerView,
+  type PluginStatus,
   type PluginView,
   type RegisteredTool,
-  type RiskLevel,
   type SkillDescriptor,
   type ToolExecutionResult,
   type ToolRegistry
@@ -26,7 +27,8 @@ import {
   type BuiltinToolInfo,
   type DiscoveredPlugin,
   type DiscoveredSkill,
-  type PluginScanIssue,
+  type InvalidPlugin,
+  type PluginScanResult,
   type SkillScanIssue
 } from "@response-harness/extensions";
 import type { ContributedToolDescriptor, ToolCatalogEntry } from "./config-service.js";
@@ -95,8 +97,10 @@ export class ExtensionService {
   private workspace: WorkspaceContext | null = null;
   private discoveredSkills: DiscoveredSkill[] = [];
   private discoveredPlugins: DiscoveredPlugin[] = [];
+  private invalidPlugins: InvalidPlugin[] = [];
   private issues: ExtensionIssue[] = [];
   private auditEntries: ExtensionAuditEntry[] = [];
+  private readonly auditedPluginDiscoveries = new Set<string>();
   private queue: Promise<void> = Promise.resolve();
 
   constructor(options: ExtensionServiceOptions) {
@@ -180,19 +184,58 @@ export class ExtensionService {
 
   private enabledPlugins(): PluginView[] {
     const flags = this.store.extensionSettings.plugins;
-    return this.discoveredPlugins.map((plugin) => ({
-      id: plugin.id,
-      name: plugin.name,
-      version: plugin.version,
-      description: plugin.description,
-      source: plugin.source,
-      location: plugin.location,
-      enabled: flags[plugin.id] !== false,
-      permissions: [...plugin.permissions],
-      prompts: plugin.prompts.map((prompt) => ({ ...prompt })),
-      tools: plugin.tools.map((tool) => ({ ...tool })),
-      issues: [...plugin.issues]
-    }));
+    const views: PluginView[] = [];
+    const validIds = new Set<string>();
+    for (const plugin of this.discoveredPlugins) {
+      validIds.add(plugin.id);
+      const enabled = flags[plugin.id] === true;
+      const status: PluginStatus = enabled
+        ? "enabled"
+        : flags[plugin.id] === false
+          ? "disabled"
+          : "discovered";
+      views.push({
+        id: plugin.id,
+        name: plugin.name,
+        version: plugin.version,
+        description: plugin.description,
+        source: plugin.source,
+        location: plugin.location,
+        status,
+        enabled,
+        permissions: [...plugin.permissions],
+        prompts: plugin.prompts.map((prompt) => ({ ...prompt })),
+        tools: plugin.tools.map((tool) => ({ ...tool })),
+        issues: [...plugin.issues]
+      });
+    }
+    for (const invalid of this.invalidPlugins) {
+      if (validIds.has(invalid.id)) continue;
+      views.push({
+        id: invalid.id,
+        name: invalid.name,
+        version: "",
+        description: "",
+        source: invalid.source,
+        location: invalid.location,
+        status: "invalid",
+        enabled: false,
+        permissions: [],
+        prompts: [],
+        tools: [],
+        issues: [invalid.message]
+      });
+    }
+    return views.sort((left, right) => left.id.localeCompare(right.id));
+  }
+
+  /**
+   * Only an explicit `true` in extension settings activates a discovered plugin.
+   * Missing entries (fresh discovery or legacy store.json) stay disabled.
+   */
+  private activePlugins(): DiscoveredPlugin[] {
+    const flags = this.store.extensionSettings.plugins;
+    return this.discoveredPlugins.filter((plugin) => flags[plugin.id] === true);
   }
 
   private mcpViews(): McpServerView[] {
@@ -269,8 +312,9 @@ export class ExtensionService {
         message: `Skill scan failed: ${error instanceof Error ? error.message : "unknown error"}`
       });
     }
-    let pluginResult: { plugins: DiscoveredPlugin[]; issues: PluginScanIssue[] } = {
+    let pluginResult: PluginScanResult = {
       plugins: [],
+      invalidPlugins: [],
       issues: []
     };
     try {
@@ -287,6 +331,8 @@ export class ExtensionService {
     }
     this.discoveredSkills = skillResult.skills;
     this.discoveredPlugins = pluginResult.plugins;
+    this.invalidPlugins = pluginResult.invalidPlugins;
+    await this.recordPluginDiscoveries(pluginResult.plugins, pluginResult.invalidPlugins);
     issues.push(
       ...skillResult.issues.map((issue) => ({
         kind: "skill" as const,
@@ -318,6 +364,35 @@ export class ExtensionService {
     this.issues = issues;
   }
 
+  /** Records first-time plugin discovery without treating discovery as activation. */
+  private async recordPluginDiscoveries(
+    plugins: readonly DiscoveredPlugin[],
+    invalidPlugins: readonly InvalidPlugin[]
+  ): Promise<void> {
+    for (const plugin of plugins) {
+      const key = `valid:${plugin.source}:${plugin.location}:${plugin.id}`;
+      if (this.auditedPluginDiscoveries.has(key)) continue;
+      this.auditedPluginDiscoveries.add(key);
+      await this.audit(
+        "plugin.discovered",
+        plugin.id,
+        `status=discovered source=${plugin.source} permissions=${
+          plugin.permissions.join(",") || "none"
+        }`
+      );
+    }
+    for (const invalid of invalidPlugins) {
+      const key = `invalid:${invalid.source}:${invalid.location}:${invalid.id}`;
+      if (this.auditedPluginDiscoveries.has(key)) continue;
+      this.auditedPluginDiscoveries.add(key);
+      await this.audit(
+        "plugin.discovered",
+        invalid.id,
+        `status=invalid source=${invalid.source} reason=${invalid.message}`
+      );
+    }
+  }
+
   /** Tool metadata contributed to the configuration center and task registries. */
   toolCatalogEntries(): ContributedToolDescriptor[] {
     const entries: ContributedToolDescriptor[] = [];
@@ -337,9 +412,7 @@ export class ExtensionService {
     }
 
     const builtinMap = this.builtinToolMap();
-    const pluginFlags = this.store.extensionSettings.plugins;
-    for (const plugin of this.discoveredPlugins) {
-      if (pluginFlags[plugin.id] === false) continue;
+    for (const plugin of this.activePlugins()) {
       if (!plugin.permissions.includes("tool:alias")) continue;
       for (const tool of plugin.tools) {
         if (used.has(tool.name)) continue;
@@ -377,11 +450,9 @@ export class ExtensionService {
 
   /** Prompt contribution from enabled declarative plugins (bounded). */
   systemPromptContribution(): string {
-    const pluginFlags = this.store.extensionSettings.plugins;
     const blocks: string[] = [];
     let total = 0;
-    for (const plugin of this.discoveredPlugins) {
-      if (pluginFlags[plugin.id] === false) continue;
+    for (const plugin of this.activePlugins()) {
       if (!plugin.permissions.includes("prompt:append")) continue;
       for (const prompt of plugin.prompts) {
         const block = `### Plugin ${plugin.name} (${plugin.id})\n${prompt.text}`;
@@ -444,9 +515,7 @@ export class ExtensionService {
     }
 
     const builtinMap = this.builtinToolMap();
-    const pluginFlags = this.store.extensionSettings.plugins;
-    for (const plugin of this.discoveredPlugins) {
-      if (pluginFlags[plugin.id] === false) continue;
+    for (const plugin of this.activePlugins()) {
       if (!plugin.permissions.includes("tool:alias")) continue;
       for (const contribution of plugin.tools) {
         if (used.has(contribution.name)) continue;
@@ -541,7 +610,7 @@ export class ExtensionService {
   }
 
   private async isPluginToolActive(pluginId: string, toolName: string): Promise<boolean> {
-    if (this.store.extensionSettings.plugins[pluginId] === false) return false;
+    if (this.store.extensionSettings.plugins[pluginId] !== true) return false;
     const scan = await scanPlugins({
       workspaceDir: this.workspace?.dir ?? null,
       homeDir: this.homeDir,
@@ -552,6 +621,27 @@ export class ExtensionService {
     return (
       plugin.permissions.includes("tool:alias") && plugin.tools.some((t) => t.name === toolName)
     );
+  }
+
+  /** Re-checks manifest permissions, alias targets and risk floors before activation. */
+  private pluginEnableFailure(plugin: DiscoveredPlugin): string | null {
+    if (plugin.prompts.length > 0 && !plugin.permissions.includes("prompt:append")) {
+      return 'Plugin declares prompts without the "prompt:append" permission.';
+    }
+    if (plugin.tools.length > 0 && !plugin.permissions.includes("tool:alias")) {
+      return 'Plugin declares tools without the "tool:alias" permission.';
+    }
+    const builtin = this.builtinToolMap();
+    for (const tool of plugin.tools) {
+      const target = builtin.get(tool.extends);
+      if (!target) {
+        return `Tool "${tool.name}" extends unknown built-in tool "${tool.extends}".`;
+      }
+      if (riskRank(tool.riskLevel) < riskRank(target.riskLevel)) {
+        return `Tool "${tool.name}" risk ${tool.riskLevel} cannot be lower than ${target.name} (${target.riskLevel}).`;
+      }
+    }
+    return null;
   }
 
   async setSkillEnabled(name: string, enabled: boolean): Promise<ExtensionSnapshot> {
@@ -568,11 +658,54 @@ export class ExtensionService {
 
   async setPluginEnabled(id: string, enabled: boolean): Promise<ExtensionSnapshot> {
     await this.enqueue(async () => {
-      if (!this.discoveredPlugins.some((plugin) => plugin.id === id)) {
+      if (enabled) {
+        await this.refreshUnlocked(this.workspace);
+        const plugin = this.discoveredPlugins.find((item) => item.id === id);
+        if (!plugin) {
+          const invalid = this.invalidPlugins.find((item) => item.id === id);
+          if (invalid) {
+            if (this.store.extensionSettings.plugins[id] === true) {
+              await this.store.setPluginEnabled(id, false);
+            }
+            await this.audit("plugin.enable_failed", id, `manifest invalid: ${invalid.message}`);
+            throw new HarnessError(
+              "config_invalid",
+              `Plugin "${id}" cannot be enabled: ${invalid.message}`
+            );
+          }
+          await this.audit("plugin.enable_failed", id, "plugin not found");
+          throw new HarnessError("not_found", `Plugin "${id}" was not found.`);
+        }
+        const failure = this.pluginEnableFailure(plugin);
+        if (failure) {
+          if (this.store.extensionSettings.plugins[id] === true) {
+            await this.store.setPluginEnabled(id, false);
+          }
+          await this.audit("plugin.enable_failed", id, failure);
+          throw new HarnessError("config_invalid", `Plugin "${id}" cannot be enabled: ${failure}`);
+        }
+        await this.store.setPluginEnabled(id, true);
+        await this.audit(
+          "plugin.enable",
+          id,
+          `permissions=${plugin.permissions.join(",") || "none"} tools=${
+            plugin.tools.map((tool) => tool.name).join(",") || "none"
+          }`
+        );
+        await this.refreshUnlocked(this.workspace);
+        return;
+      }
+
+      const known =
+        this.discoveredPlugins.some((plugin) => plugin.id === id) ||
+        this.invalidPlugins.some((plugin) => plugin.id === id) ||
+        Object.prototype.hasOwnProperty.call(this.store.extensionSettings.plugins, id);
+      if (!known) {
+        await this.audit("plugin.disable_failed", id, "plugin not found");
         throw new HarnessError("not_found", `Plugin "${id}" was not found.`);
       }
-      await this.store.setPluginEnabled(id, enabled);
-      await this.audit("plugin.toggle", id, enabled ? "enabled" : "disabled");
+      await this.store.setPluginEnabled(id, false);
+      await this.audit("plugin.disable", id, "disabled");
       await this.refreshUnlocked(this.workspace);
     });
     return this.snapshot();

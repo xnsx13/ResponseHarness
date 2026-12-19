@@ -1,12 +1,13 @@
 # Stage 3 最终报告：扩展基础（Skills / Plugins / MCP）
 
-- 阶段：Stage 3 扩展基础（路线 B：Skills 内容 + 受控声明式扩展 + 独立 MCP）
+- 阶段：正式 Stage 3 扩展基础（路线 B：Skills 内容 + 受控声明式扩展 + 独立 MCP）；Stage 1 配置中心与 Stage 2 Runtime 已验收合并，Stage 4+ 未开始
 - 分支：`feature/stage3-extensions`
 - 基线：`main` 的 `b24ea75987fc61b6a744506b4d29817eac5afe9f`（PR #4 / Stage 2 Runtime 合并后）
 - 实现提交：`d015178df06b0ad156a8fd6fd1d2f5e31143af2f`（`feat: add Stage 3 skills, declarative plugins and MCP extensions`）
 - PR：#5（https://github.com/xnsx13/ResponseHarness/pull/5，OPEN）
 - Windows CI（实现提交）：run `50478616661`（`workflow_dispatch`，Head `d015178df06b0ad156a8fd6fd1d2f5e31143af2f`，https://github.com/xnsx13/ResponseHarness/actions/runs/50478616661），**success**
-- 状态：**分支实现、本地验证与实现提交 Windows CI 均通过；等待 PR 文档提交 CI 与负责人审查、验收（未合并）**
+- 验收阻塞修复：Plugin 默认禁用与路线图阶段编号同步已完成，最新修复提交、测试与最新 Head Windows CI 证据见 `docs/phase4/STAGE3_ACCEPTANCE_FIX_REPORT.md`
+- 状态：**分支实现、本地验证与实现提交 Windows CI 均通过；验收阻塞修复完成，等待 PR #5 最新 Head CI 确认与负责人重新审查、验收（未合并）**
 
 ## 1. 范围与结果
 
@@ -19,7 +20,8 @@
 | 目录优先级、同名冲突可见化 | 完成 | 项目 `.agents` > 项目 `.dsh` > 用户 `.agents` > 用户 `.dsh`；测试断言 winner 与 conflicts |
 | Skill 启停、热更新与 Agent 调用入口 | 完成 | 持久化 `extensions.skills`；`skill` 工具每次刷新内容/状态；运行中禁用测试 |
 | 声明式 Plugin manifest（元数据、Prompt 贡献、内置工具别名） | 完成 | `packages/extensions/src/plugins.ts`、严格 Zod Schema、不加载代码/未知字段拒绝 |
-| 插件权限、风险底线、冲突与失败隔离 | 完成 | `prompt:append`/`tool:alias` 校验；别名风险 ≥ 目标工具；非法/Cordis/无权限/降风险 manifest 被跳过并记录问题 |
+| Plugin 默认禁用与显式启用 | 完成 | `PluginStatus` (`discovered/enabled/disabled/invalid`)；仅 `extensions.plugins[id] === true` 启用；启用前重校验 manifest/权限/工具别名/风险底线；未启用零 Prompt/工具贡献；禁用/卸载运行中立即失效 |
+| 插件权限、风险底线、冲突与失败隔离 | 完成 | `prompt:append`/`tool:alias` 校验；别名风险 ≥ 目标工具；非法/Cordis/无权限/降风险 manifest 被跳过并记录问题；请求启用非法 manifest 返回 `config_invalid` 并保持禁用 |
 | 插件 Prompt 贡献注入 | 完成 | 启用插件追加到系统提示词独立分区；禁用后新任务不再包含 |
 | 独立 MCP Client Manager（stdio JSON-RPC） | 完成 | `packages/extensions/src/mcp.ts`；`initialize`/`tools/list`/`resources/list`/`tools/call` |
 | MCP 风险映射与审批接入 | 完成 | 工具名 `mcp__<server>__<tool>`，基础风险固定 `L2`；ask 策略下每次审批、不持久化 `allow_always` |
@@ -27,10 +29,10 @@
 | 扩展工具接入统一 ToolRegistry / Tool 配置 / Agent allowlist | 完成 | `ConfigService` 合并扩展工具目录（`origin`），风险只增；`RuntimeEngine` 统一装配 |
 | 配置中心扩展 UI | 完成 | `ConfigurationCenter.tsx` 新增「扩展」页签；Skills/Plugins/MCP 启停、问题、状态、增删 |
 | 扩展 API 与回环写保护 | 完成 | `/api/v1/extensions*`；写操作复用回环校验并测试拒绝非回环 |
-| 审计 | 完成 | `data/extensions-audit.jsonl` 持久化与 `/api/v1/extensions/audit` |
-| Stage 2 合并后文档同步 | 完成 | `README.md`、`docs/MASTER_REQUIREMENTS_MATRIX.md` 0.2/0.3 与 C19/C27/H62/H65 证据同步 |
-| 完整测试与安全回归 | 完成（本地） | 16 个测试文件，265 项：264 通过、1 跳过；原有 15 文件 254 项全部通过 |
-| Windows CI / PR / 负责人验收 | PR 与实现提交 CI 完成；验收待进行 | PR #5 已创建（OPEN）；实现提交 Windows CI run 50478616661 **success**；未合并，等待负责人审查与验收 |
+| 审计 | 完成 | `data/extensions-audit.jsonl` 持久化与 `/api/v1/extensions/audit`；Plugin 区分 `plugin.discovered`/`plugin.enable`/`plugin.disable`/`plugin.enable_failed` |
+| Stage 2 合并后文档同步与路线图编号同步 | 完成 | `README.md`、`docs/MASTER_ROADMAP.md` 正式 13 阶段顺序、`docs/MASTER_REQUIREMENTS_MATRIX.md` 与 STAGE3 文档同步 |
+| 完整测试与安全回归 | 完成（本地） | 16 个测试文件，274 项：273 通过、1 跳过；原有 15 文件 254 项全部通过；`tests/extensions.test.ts` 20 项通过 |
+| Windows CI / PR / 负责人验收 | 实现提交 CI 完成；验收修复最新 Head CI 见验收修复报告；验收待重新进行 | PR #5 已创建（OPEN）；实现提交 Windows CI run 50478616661 **success**；未合并，等待负责人重新审查与验收 |
 
 ## 2. 主要变更文件
 
@@ -44,7 +46,7 @@
 - `apps/api/src/extension-service.ts`：扩展编排、工具/Prompt 贡献、MCP CRUD、审计
 - `tests/extensions.test.ts`（11 项）：Skills、Plugins、MCP、权限、审批、热更新、重启持久化、回环保护
 - `tests/fixtures/fake-mcp-server.mjs`：本地假 MCP stdio 服务器（工具/资源/慢调用/失败/崩溃）
-- `docs/phase4/STAGE3_EXTENSIONS_ARCHITECTURE.md`、`docs/phase4/STAGE3_FINAL_REPORT.md`
+- `docs/phase4/STAGE3_EXTENSIONS_ARCHITECTURE.md`、`docs/phase4/STAGE3_FINAL_REPORT.md`、`docs/phase4/STAGE3_ACCEPTANCE_FIX_REPORT.md`
 
 ### 修改
 
@@ -63,7 +65,7 @@
 ## 3. 架构决策
 
 1. **独立扩展包**：Skills/Plugins/MCP 的契约放 `packages/core/src/extensions.ts`，解析/客户端实现放新包 `packages/extensions`，API 编排放 `ExtensionService`，避免把扩展逻辑塞进 Stage 1 配置服务或 Stage 2 Runtime。
-2. **不变量：不加载任何第三方代码**：Plugin manifest 使用严格 Zod Schema 拒绝未知字段（包括 `main`/`entry` 等代码入口）；Skill 只读取文本；MCP 只在独立子进程运行并仅通过 JSON-RPC 交互。
+2. **不变量：不加载任何第三方代码；新发现 Plugin 默认禁用**：Plugin manifest 使用严格 Zod Schema 拒绝未知字段（包括 `main`/`entry` 等代码入口）；Skill 只读取文本；MCP 只在独立子进程运行并仅通过 JSON-RPC 交互；Plugin 发现只记录 `discovered`，必须由用户通过 UI/API 明确启用并通过校验后才产生 Prompt/工具贡献。
 3. **工具统一入口**：扩展贡献的工具在任务构建时注册进同一个 `ToolRegistry`，之后统一经过 `ConfigService.applyToolConfig`（启停/风险只增/Agent allowlist）、`instrumentToolRegistry` 与 Agent 审批/预算逻辑；Stage 2 的 Runtime 审计/日志/用量/检查点无需特判扩展。
 4. **风险只增**：插件别名风险默认继承目标内置工具，声明值不得更低；MCP 工具基础风险固定 L2，不信任服务器自报注解；Tool 配置只能在基线之上上调。
 5. **动态失效**：技能与插件每次调用重新读取磁盘与启用状态，MCP 每次调用校验当前配置启用状态与连接状态；禁用/卸载后运行中任务的后续调用返回受控 `tool_denied`，新任务不再注册对应工具。
@@ -74,16 +76,16 @@
 
 - 保留 Phase 3 P0 与 Stage 1/2 安全边界：工具审批、L2 不可持久化 `allow_always`、命令环境允许列表、Git 钩子隔离、敏感路径、日志脱敏、配置回环写保护均未削弱。
 - 扩展写操作（`/api/v1/extensions*` 的 POST/PUT/DELETE）新增到回环校验路由模板白名单；非回环请求返回 403 `config_forbidden`（已测）。
-- Plugin 无代码执行、未知字段拒绝、权限显式声明、Prompt 长度受限、别名目标仅限当前启用的内置工具。
+- Plugin 无代码执行、未知字段拒绝、权限显式声明、Prompt 长度受限、别名目标仅限当前启用的内置工具、新发现默认禁用且显式启用前重校验 manifest/权限/风险底线；启用失败写失败审计并保持禁用。
 - Skill 扫描拒绝符号链接目录/文件、限制大小与字段，不执行内容；`allowed-tools` 等字段仅忽略，不授予权限。
 - MCP 进程使用清洗后环境变量、不经过 Shell；输出/描述/错误限制大小并脱敏；默认 L2 需审批；每次调用可取消并通知服务器；断连拒绝挂起请求；关闭回收子进程。
 - 扩展配置与审计不包含模型 API Key；审计命令参数经 `redactSecrets`。
 
 ## 5. 本地验证
 
-- `pnpm test`：**16 个测试文件，265 项：264 通过、1 跳过**
+- `pnpm test`：**16 个测试文件，274 项：273 通过、1 跳过**
   - 原有 15 个文件 254 项保持通过（253 通过 / 1 跳过）；
-  - 新增 `tests/extensions.test.ts` 11 项全部通过。
+  - `tests/extensions.test.ts` 20 项全部通过（含 12 项声明式 Plugin 测试，覆盖默认禁用、显式启用、禁用、非法 manifest/降风险拒绝、重启恢复、审批与审计区分）。
 - `pnpm typecheck`：通过（含 `apps/web`）。
 - `pnpm format:check`：通过。
 - `pnpm build`：通过。
@@ -96,7 +98,7 @@
 - 实现提交 Windows CI：run `50478616661`（`workflow_dispatch`，Head `d015178df06b0ad156a8fd6fd1d2f5e31143af2f`，https://github.com/xnsx13/ResponseHarness/actions/runs/50478616661）：**success**
   - Check runtime and lockfile、Install dependencies（`--frozen-lockfile`）、Test、Typecheck、Format check、Build web assets、Build Windows installers、Verify installer artifacts、Install/start/verify/uninstall、Upload Windows artifacts 全部通过；
   - 同一 Head 的 check-run `Windows 22 / test and package` 为 success。
-- 文档提交后的最终 Head CI 以 PR #5 最新 checks/运行记录为准。
+- 验收阻塞修复提交后的最新 Head 与 Windows CI 证据见 `docs/phase4/STAGE3_ACCEPTANCE_FIX_REPORT.md`（以 PR #5 最新 checks/运行记录为准）。
 
 ## 7. 已知限制与风险
 
@@ -111,6 +113,6 @@
 
 ## 8. 下一步
 
-1. 等待 PR #5 文档提交 CI 与负责人审查、验收；
-2. 验收通过并合并后，再同步矩阵计数（E 系列）与最终状态；
-3. 未获批准前不启动下一阶段，不创建 Tag/Release，不 force push 或重写历史。
+1. 等待 PR #5 验收阻塞修复提交的最新 Head Windows CI 与负责人重新审查、验收；
+2. 验收通过并合并后，再同步需求矩阵 E 系列最终计数（未合并前保持 PARTIAL/未计 DONE，见 0.3）与最终状态；
+3. 未获批准前不启动 Stage 4，不创建 Tag/Release，不 force push 或重写历史。

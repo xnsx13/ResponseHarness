@@ -4,6 +4,7 @@ import type {
   ConfigSnapshot,
   ExtensionSnapshot,
   McpServerView,
+  PluginStatus,
   PromptConfig,
   RiskLevel,
   ToolConfigView,
@@ -858,6 +859,13 @@ const MCP_STATUS_LABELS: Record<McpServerView["status"], string> = {
   stopped: "未连接"
 };
 
+const PLUGIN_STATUS_LABELS: Record<PluginStatus, string> = {
+  discovered: "已发现（未启用）",
+  enabled: "已启用",
+  disabled: "已禁用",
+  invalid: "校验失败"
+};
+
 function ExtensionSection({ workspaceId }: { workspaceId?: string }) {
   const [snapshot, setSnapshot] = useState<ExtensionSnapshot | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -905,6 +913,7 @@ function ExtensionSection({ workspaceId }: { workspaceId?: string }) {
       toast(`Plugin ${id} 已${enabled ? "启用" : "禁用"}`);
     } catch (toggleError) {
       toast(`更新 Plugin 失败：${describeError(toggleError)}`);
+      await load(false);
     } finally {
       setBusy(null);
     }
@@ -1076,6 +1085,9 @@ function ExtensionSection({ workspaceId }: { workspaceId?: string }) {
       )}
 
       <h4>Plugins（声明式）</h4>
+      <p className="settings-note">
+        新发现的 Plugin 默认禁用，仅在明确启用并通过清单、权限与工具风险校验后生效。
+      </p>
       {snapshot.plugins.length === 0 ? (
         <p className="settings-note">
           未发现声明式插件。目录约定：.agents/plugins/&lt;id&gt;/plugin.json。
@@ -1083,26 +1095,35 @@ function ExtensionSection({ workspaceId }: { workspaceId?: string }) {
       ) : (
         <ul className="config-list">
           {snapshot.plugins.map((plugin) => (
-            <li key={plugin.id} className="config-item">
+            <li key={`${plugin.status}:${plugin.id}:${plugin.location}`} className="config-item">
               <div>
                 <strong>{plugin.name}</strong> <span className="chip">{plugin.id}</span>
-                <span className="chip">v{plugin.version}</span>
+                <span className="chip">{PLUGIN_STATUS_LABELS[plugin.status]}</span>
+                {plugin.version ? <span className="chip">v{plugin.version}</span> : null}
                 <span className="chip">{plugin.source}</span>
                 <div className="model-meta">{plugin.description || "无描述"}</div>
                 <div className="model-meta">
-                  {plugin.location} · 权限：{plugin.permissions.join(", ") || "无"} · 提示{" "}
-                  {plugin.prompts.length} · 工具{" "}
-                  {plugin.tools
-                    .map((tool) => `${tool.name}→${tool.extends}(${tool.riskLevel})`)
-                    .join(", ") || "无"}
+                  {plugin.location}
+                  {plugin.status === "invalid"
+                    ? ""
+                    : ` · 权限：${plugin.permissions.join(", ") || "无"} · 提示 ${
+                        plugin.prompts.length
+                      } · 工具 ${
+                        plugin.tools
+                          .map((tool) => `${tool.name}→${tool.extends}(${tool.riskLevel})`)
+                          .join(", ") || "无"
+                      }`}
                 </div>
+                {plugin.issues.length > 0 ? (
+                  <div className="form-error">{plugin.issues.join("；")}</div>
+                ) : null}
               </div>
               <div className="config-inline">
                 <label className="checkbox">
                   <input
                     type="checkbox"
                     checked={plugin.enabled}
-                    disabled={busy === `plugin:${plugin.id}`}
+                    disabled={plugin.status === "invalid" || busy === `plugin:${plugin.id}`}
                     onChange={(event) => void togglePlugin(plugin.id, event.target.checked)}
                   />
                   <span>启用</span>

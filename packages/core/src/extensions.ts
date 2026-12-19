@@ -42,6 +42,9 @@ export interface SkillDescriptor {
 
 export type PluginPermission = "prompt:append" | "tool:alias";
 
+/** Discovery is separate from activation: only an explicit enable activates a plugin. */
+export type PluginStatus = "discovered" | "enabled" | "disabled" | "invalid";
+
 export interface PluginPromptContribution {
   id: string;
   text: string;
@@ -61,6 +64,8 @@ export interface PluginView {
   description: string;
   source: PluginSource;
   location: string;
+  /** True only when the plugin manifest is valid and explicitly enabled. */
+  status: PluginStatus;
   enabled: boolean;
   permissions: PluginPermission[];
   prompts: PluginPromptContribution[];
@@ -135,7 +140,10 @@ export interface ExtensionAuditEntry {
 export interface ExtensionSettings {
   /** Keyed by effective skill name; false disables a skill. */
   skills: Record<string, boolean>;
-  /** Keyed by plugin id; false disables a plugin. */
+  /**
+   * Keyed by plugin id. Only an explicit `true` enables a plugin; `false` or a
+   * missing entry means disabled. Discovery never writes an enable flag.
+   */
   plugins: Record<string, boolean>;
   mcpServers: McpServerConfig[];
 }

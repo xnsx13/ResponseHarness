@@ -311,71 +311,148 @@ describe("declarative plugins", () => {
     );
   }
 
-  it("loads only validated declarative contributions and enforces permissions and risk floors", async () => {
-    await writePlugin("notes", {
-      schemaVersion: 1,
-      id: "notes",
-      name: "Notes Plugin",
-      version: "1.0.0",
-      description: "Declarative notes helper",
-      permissions: ["prompt:append", "tool:alias"],
-      prompts: [{ id: "guide", text: "PLUGIN_NOTES_GUIDANCE" }],
-      tools: [
-        {
-          name: "write_note",
-          description: "Write a note file",
-          extends: "write_file",
-          riskLevel: "L1"
-        }
-      ]
+  async function setPlugin(app: App, id: string, enabled: boolean) {
+    return app.inject({
+      method: "PUT",
+      url: `/api/v1/extensions/plugins/${id}?workspace=demo`,
+      payload: { enabled }
     });
-    await writePlugin("cordis", {
-      schemaVersion: 1,
-      id: "cordis",
-      name: "Cordis Plugin",
-      version: "1.0.0",
-      main: "index.js",
-      permissions: []
-    });
-    await writePlugin("noperm", {
-      schemaVersion: 1,
-      id: "noperm",
-      name: "No Permission",
-      version: "1.0.0",
-      tools: [{ name: "sneaky_write", extends: "write_file" }]
-    });
-    await writePlugin("lower", {
-      schemaVersion: 1,
-      id: "lower",
-      name: "Lower Risk",
-      version: "1.0.0",
-      permissions: ["tool:alias"],
-      tools: [{ name: "low_write", extends: "write_file", riskLevel: "L0" }]
-    });
+  }
 
+  async function configTools(app: App): Promise<Array<Record<string, unknown>>> {
+    const config = await app.inject({ method: "GET", url: "/api/v1/config" });
+    expect(config.statusCode).toBe(200);
+    return config.json().tools as Array<Record<string, unknown>>;
+  }
+
+  async function auditEntries(
+    app: App
+  ): Promise<Array<{ action: string; target: string; detail?: string }>> {
+    const audit = await app.inject({ method: "GET", url: "/api/v1/extensions/audit?limit=500" });
+    expect(audit.statusCode).toBe(200);
+    return audit.json().entries as Array<{ action: string; target: string; detail?: string }>;
+  }
+
+  const notesManifest = {
+    schemaVersion: 1,
+    id: "notes",
+    name: "Notes Plugin",
+    version: "1.0.0",
+    description: "Declarative notes helper",
+    permissions: ["prompt:append", "tool:alias"],
+    prompts: [{ id: "guide", text: "PLUGIN_NOTES_GUIDANCE" }],
+    tools: [
+      {
+        name: "write_note",
+        description: "Write a note file",
+        extends: "write_file",
+        riskLevel: "L1"
+      }
+    ]
+  };
+
+  it("discovers a new plugin as disabled by default", async () => {
+    await writePlugin("notes", notesManifest);
     const app = await makeApp();
     const snapshot = await getExtensions(app);
-    expect(snapshot.plugins.map((plugin) => plugin.id)).toEqual(["notes"]);
+    expect(snapshot.plugins).toHaveLength(1);
     expect(snapshot.plugins[0]).toMatchObject({
-      name: "Notes Plugin",
-      enabled: true,
-      prompts: [{ id: "guide", text: "PLUGIN_NOTES_GUIDANCE" }]
+      id: "notes",
+      status: "discovered",
+      enabled: false
     });
-    const issues = snapshot.issues.map((issue) => issue.message).join(" | ");
-    expect(issues).toMatch(/Unrecognized key|Invalid plugin manifest/);
-    expect(issues).toMatch(/without the "tool:alias" permission/);
-    expect(issues).toMatch(/cannot be lower than write_file/);
+    const tools = await configTools(app);
+    expect(tools.some((tool) => tool.name === "write_note")).toBe(false);
+    const audit = await auditEntries(app);
+    expect(
+      audit.some((entry) => entry.action === "plugin.discovered" && entry.target === "notes")
+    ).toBe(true);
+    expect(audit.some((entry) => entry.action === "plugin.enable")).toBe(false);
+    await app.close();
+  });
 
-    const config = await app.inject({ method: "GET", url: "/api/v1/config" });
-    const tool = (config.json().tools as Array<Record<string, unknown>>).find(
-      (item) => item.name === "write_note"
+  it("does not inject prompt guidance from a default-disabled plugin", async () => {
+    await writePlugin("notes", notesManifest);
+    const provider = scriptedProvider([assistantText("done")]);
+    const app = await makeApp({}, () => provider);
+    const taskId = await createTask(app, "no prompt injection");
+    const detail = await waitForFinish(app, taskId);
+    expect(detail.state).toBe("completed");
+    expect(provider.calls[0]?.messages[0]?.content).not.toContain("PLUGIN_NOTES_GUIDANCE");
+    await app.close();
+  });
+
+  it("does not register tool aliases from a default-disabled plugin", async () => {
+    await writePlugin("notes", notesManifest);
+    const provider = scriptedProvider([assistantText("done")]);
+    const app = await makeApp({}, () => provider);
+
+    const tools = await configTools(app);
+    expect(tools.some((tool) => tool.name === "write_note")).toBe(false);
+
+    const agent = await app.inject({
+      method: "POST",
+      url: "/api/v1/config/agents",
+      payload: { name: "Plugin agent", allowedTools: ["write_note"], enabled: true }
+    });
+    expect(agent.statusCode).toBe(400);
+    expect(agent.json().error.code).toBe("config_invalid");
+
+    const taskId = await createTask(app, "no tool alias");
+    const detail = await waitForFinish(app, taskId);
+    expect(detail.state).toBe("completed");
+    expect(provider.calls[0]?.tools.some((tool) => tool.function.name === "write_note")).toBe(
+      false
     );
-    expect(tool).toMatchObject({
+    await app.close();
+  });
+
+  it("injects prompt guidance after explicit enable", async () => {
+    await writePlugin("notes", notesManifest);
+    const provider = scriptedProvider([assistantText("done")]);
+    const app = await makeApp({}, () => provider);
+
+    const enabled = await setPlugin(app, "notes", true);
+    expect(enabled.statusCode).toBe(200);
+    expect(enabled.json().plugins[0]).toMatchObject({
+      id: "notes",
+      status: "enabled",
+      enabled: true
+    });
+
+    const taskId = await createTask(app, "enabled prompt");
+    const detail = await waitForFinish(app, taskId);
+    expect(detail.state).toBe("completed");
+    expect(provider.calls[0]?.messages[0]?.content).toContain("PLUGIN_NOTES_GUIDANCE");
+    const audit = await auditEntries(app);
+    expect(
+      audit.some((entry) => entry.action === "plugin.enable" && entry.target === "notes")
+    ).toBe(true);
+    await app.close();
+  });
+
+  it("registers valid tool aliases and enforces risk floors after explicit enable", async () => {
+    await writePlugin("notes", notesManifest);
+    const provider = scriptedProvider([assistantText("done")]);
+    const app = await makeApp({}, () => provider);
+
+    const enabled = await setPlugin(app, "notes", true);
+    expect(enabled.statusCode).toBe(200);
+
+    const tools = await configTools(app);
+    expect(tools.find((tool) => tool.name === "write_note")).toMatchObject({
       name: "write_note",
       origin: "plugin",
       baseRiskLevel: "L1",
       riskLevel: "L1"
     });
+
+    const agent = await app.inject({
+      method: "POST",
+      url: "/api/v1/config/agents",
+      payload: { name: "Plugin agent", allowedTools: ["write_note"], enabled: true }
+    });
+    expect(agent.statusCode).toBe(201);
 
     const lower = await app.inject({
       method: "PUT",
@@ -392,32 +469,161 @@ describe("declarative plugins", () => {
     });
     expect(raised.statusCode).toBe(200);
     expect(raised.json()).toMatchObject({ riskLevel: "L2", origin: "plugin" });
+
+    const taskId = await createTask(app, "enabled alias");
+    const detail = await waitForFinish(app, taskId);
+    expect(detail.state).toBe("completed");
+    expect(provider.calls[0]?.tools.some((tool) => tool.function.name === "write_note")).toBe(true);
     await app.close();
   });
 
-  it("injects prompt guidance, gates alias tools through approval, and disables cleanly", async () => {
-    await writeFile(
-      "workspaces/demo/.agents/plugins/notes/plugin.json",
-      JSON.stringify({
-        schemaVersion: 1,
-        id: "notes",
-        name: "Notes Plugin",
-        version: "1.0.0",
-        permissions: ["prompt:append", "tool:alias"],
-        prompts: [{ id: "guide", text: "PLUGIN_NOTES_GUIDANCE" }],
-        tools: [{ name: "write_note", extends: "write_file", riskLevel: "L1" }]
-      })
+  it("removes prompt and tool contributions from new tasks after disable", async () => {
+    await writePlugin("notes", notesManifest);
+    const provider = scriptedProvider([
+      assistantText("enabled done"),
+      assistantText("disabled done")
+    ]);
+    const app = await makeApp({}, () => provider);
+
+    const enabled = await setPlugin(app, "notes", true);
+    expect(enabled.statusCode).toBe(200);
+    const firstId = await createTask(app, "enabled");
+    const first = await waitForFinish(app, firstId);
+    expect(first.state).toBe("completed");
+    expect(provider.calls[0]?.messages[0]?.content).toContain("PLUGIN_NOTES_GUIDANCE");
+    expect(provider.calls[0]?.tools.some((tool) => tool.function.name === "write_note")).toBe(true);
+
+    const disabled = await setPlugin(app, "notes", false);
+    expect(disabled.statusCode).toBe(200);
+    expect(disabled.json().plugins[0]).toMatchObject({
+      id: "notes",
+      status: "disabled",
+      enabled: false
+    });
+    const tools = await configTools(app);
+    expect(tools.some((tool) => tool.name === "write_note")).toBe(false);
+
+    const secondId = await createTask(app, "disabled");
+    const second = await waitForFinish(app, secondId);
+    expect(second.state).toBe("completed");
+    expect(provider.calls[1]?.messages[0]?.content).not.toContain("PLUGIN_NOTES_GUIDANCE");
+    expect(provider.calls[1]?.tools.some((tool) => tool.function.name === "write_note")).toBe(
+      false
     );
+    const audit = await auditEntries(app);
+    expect(
+      audit.some((entry) => entry.action === "plugin.disable" && entry.target === "notes")
+    ).toBe(true);
+    await app.close();
+  });
+
+  it("rejects enabling an invalid manifest and keeps it disabled", async () => {
+    await writePlugin("cordis", {
+      schemaVersion: 1,
+      id: "cordis",
+      name: "Cordis Plugin",
+      version: "1.0.0",
+      main: "index.js",
+      permissions: ["prompt:append", "tool:alias"],
+      prompts: [{ id: "guide", text: "INVALID_PLUGIN_GUIDANCE" }],
+      tools: [{ name: "broken_write", extends: "write_file" }]
+    });
+    const provider = scriptedProvider([assistantText("done")]);
+    const app = await makeApp({}, () => provider);
+
+    const snapshot = await getExtensions(app);
+    expect(snapshot.plugins.find((plugin) => plugin.id === "cordis")).toMatchObject({
+      status: "invalid",
+      enabled: false,
+      prompts: [],
+      tools: []
+    });
+    expect(snapshot.issues.map((issue) => issue.message).join(" | ")).toMatch(
+      /Unrecognized key|Invalid plugin manifest/
+    );
+
+    const enable = await setPlugin(app, "cordis", true);
+    expect(enable.statusCode).toBe(400);
+    expect(enable.json().error.code).toBe("config_invalid");
+    expect(enable.json().error.message).toMatch(/cannot be enabled/);
+
+    const after = await getExtensions(app);
+    expect(after.plugins.find((plugin) => plugin.id === "cordis")).toMatchObject({
+      status: "invalid",
+      enabled: false
+    });
+    const tools = await configTools(app);
+    expect(tools.some((tool) => tool.name === "broken_write")).toBe(false);
+
+    const taskId = await createTask(app, "invalid plugin");
+    const detail = await waitForFinish(app, taskId);
+    expect(detail.state).toBe("completed");
+    expect(provider.calls[0]?.messages[0]?.content).not.toContain("INVALID_PLUGIN_GUIDANCE");
+    expect(provider.calls[0]?.tools.some((tool) => tool.function.name === "broken_write")).toBe(
+      false
+    );
+
+    const audit = await auditEntries(app);
+    expect(
+      audit.some((entry) => entry.action === "plugin.enable_failed" && entry.target === "cordis")
+    ).toBe(true);
+    expect(
+      audit.some((entry) => entry.action === "plugin.enable" && entry.target === "cordis")
+    ).toBe(false);
+    await app.close();
+  });
+
+  it("rejects enabling a manifest that lowers tool risk", async () => {
+    await writePlugin("lower", {
+      schemaVersion: 1,
+      id: "lower",
+      name: "Lower Risk",
+      version: "1.0.0",
+      permissions: ["tool:alias"],
+      tools: [{ name: "low_write", extends: "write_file", riskLevel: "L0" }]
+    });
+    const app = await makeApp();
+    const snapshot = await getExtensions(app);
+    expect(snapshot.plugins.find((plugin) => plugin.id === "lower")).toMatchObject({
+      status: "invalid",
+      enabled: false
+    });
+    expect(snapshot.issues.map((issue) => issue.message).join(" | ")).toMatch(
+      /cannot be lower than write_file/
+    );
+
+    const enable = await setPlugin(app, "lower", true);
+    expect(enable.statusCode).toBe(400);
+    expect(enable.json().error.code).toBe("config_invalid");
+    expect(enable.json().error.message).toMatch(/cannot be lower than write_file/);
+
+    const tools = await configTools(app);
+    expect(tools.some((tool) => tool.name === "low_write")).toBe(false);
+    const after = await getExtensions(app);
+    expect(after.plugins.find((plugin) => plugin.id === "lower")).toMatchObject({
+      status: "invalid",
+      enabled: false
+    });
+    const audit = await auditEntries(app);
+    expect(
+      audit.some((entry) => entry.action === "plugin.enable_failed" && entry.target === "lower")
+    ).toBe(true);
+    await app.close();
+  });
+
+  it("gates an enabled plugin alias through approval and writes only when allowed", async () => {
+    await writePlugin("notes", notesManifest);
     const provider = scriptedProvider([
       assistantToolCalls([toolCall("deny-1", "write_note", { path: "note.md", content: "nope" })]),
       assistantText("denied done"),
       assistantToolCalls([
         toolCall("allow-1", "write_note", { path: "note.md", content: "hello" })
       ]),
-      assistantText("allowed done"),
-      assistantText("disabled done")
+      assistantText("allowed done")
     ]);
     const app = await makeApp({}, () => provider);
+    const enabled = await setPlugin(app, "notes", true);
+    expect(enabled.statusCode).toBe(200);
 
     const firstId = await createTask(app, "write note");
     const waiting = await waitForState(app, firstId, "waiting_approval");
@@ -444,36 +650,110 @@ describe("declarative plugins", () => {
     expect(allowed.state).toBe("completed");
     expect(toolRecords(allowed)[0]?.status).toBe("success");
     expect(await fs.readFile(path.join(root, "demo", "note.md"), "utf8")).toBe("hello");
+    await app.close();
+  });
 
-    const disabled = await app.inject({
-      method: "PUT",
-      url: "/api/v1/extensions/plugins/notes?workspace=demo",
-      payload: { enabled: false }
+  it("restores persisted plugin enable state across restart", async () => {
+    await writePlugin("notes", notesManifest);
+    await writePlugin("other", {
+      schemaVersion: 1,
+      id: "other",
+      name: "Other Plugin",
+      version: "1.0.0",
+      permissions: ["prompt:append", "tool:alias"],
+      prompts: [{ id: "other-guide", text: "PLUGIN_OTHER_GUIDANCE" }],
+      tools: [{ name: "other_write", extends: "write_file", riskLevel: "L1" }]
     });
-    expect(disabled.statusCode).toBe(200);
-    expect(disabled.json().plugins[0]).toMatchObject({ id: "notes", enabled: false });
 
-    const thirdId = await createTask(app, "plugin disabled");
-    const third = await waitForFinish(app, thirdId);
-    expect(third.state).toBe("completed");
-    const thirdCall = provider.calls[4];
-    expect(thirdCall?.messages[0]?.content).not.toContain("PLUGIN_NOTES_GUIDANCE");
-    expect(thirdCall?.tools.some((tool) => tool.function.name === "write_note")).toBe(false);
+    let app = await makeApp({}, () => scriptedProvider([assistantText("before restart")]));
+    const enabled = await setPlugin(app, "notes", true);
+    expect(enabled.statusCode).toBe(200);
+    await app.close();
+
+    const provider = scriptedProvider([assistantText("after restart")]);
+    app = await makeApp({}, () => provider);
+    const snapshot = await getExtensions(app);
+    expect(snapshot.plugins.find((plugin) => plugin.id === "notes")).toMatchObject({
+      status: "enabled",
+      enabled: true
+    });
+    expect(snapshot.plugins.find((plugin) => plugin.id === "other")).toMatchObject({
+      status: "discovered",
+      enabled: false
+    });
+
+    const tools = await configTools(app);
+    expect(tools.some((tool) => tool.name === "write_note")).toBe(true);
+    expect(tools.some((tool) => tool.name === "other_write")).toBe(false);
+
+    const taskId = await createTask(app, "after restart");
+    const detail = await waitForFinish(app, taskId);
+    expect(detail.state).toBe("completed");
+    expect(provider.calls[0]?.messages[0]?.content).toContain("PLUGIN_NOTES_GUIDANCE");
+    expect(provider.calls[0]?.messages[0]?.content).not.toContain("PLUGIN_OTHER_GUIDANCE");
+    expect(provider.calls[0]?.tools.some((tool) => tool.function.name === "write_note")).toBe(true);
+    expect(provider.calls[0]?.tools.some((tool) => tool.function.name === "other_write")).toBe(
+      false
+    );
+    await app.close();
+  });
+
+  it("records distinct audit actions for discovery, enable, disable and failure", async () => {
+    await writePlugin("notes", notesManifest);
+    await writePlugin("lower", {
+      schemaVersion: 1,
+      id: "lower",
+      name: "Lower Risk",
+      version: "1.0.0",
+      permissions: ["tool:alias"],
+      tools: [{ name: "low_write", extends: "write_file", riskLevel: "L0" }]
+    });
+    let app = await makeApp();
+    await getExtensions(app);
+    expect((await setPlugin(app, "notes", true)).statusCode).toBe(200);
+    expect((await setPlugin(app, "notes", false)).statusCode).toBe(200);
+    expect((await setPlugin(app, "lower", true)).statusCode).toBe(400);
+
+    const audit = await auditEntries(app);
+    const forNotes = audit.filter((entry) => entry.target === "notes").map((entry) => entry.action);
+    expect(forNotes).toEqual(
+      expect.arrayContaining(["plugin.discovered", "plugin.enable", "plugin.disable"])
+    );
+    expect(
+      audit.some((entry) => entry.action === "plugin.discovered" && entry.target === "lower")
+    ).toBe(true);
+    expect(
+      audit.some((entry) => entry.action === "plugin.enable_failed" && entry.target === "lower")
+    ).toBe(true);
+    const lowerDiscovery = audit.find(
+      (entry) => entry.action === "plugin.discovered" && entry.target === "lower"
+    );
+    expect(lowerDiscovery?.detail).toContain("status=invalid");
+    await app.close();
+
+    // Audit history is preserved across restarts.
+    app = await makeApp();
+    const afterRestart = await auditEntries(app);
+    expect(
+      afterRestart.some((entry) => entry.action === "plugin.enable" && entry.target === "notes")
+    ).toBe(true);
+    expect(
+      afterRestart.some(
+        (entry) => entry.action === "plugin.enable_failed" && entry.target === "lower"
+      )
+    ).toBe(true);
     await app.close();
   });
 
   it("stops a plugin tool that is uninstalled while a task is running", async () => {
-    await writeFile(
-      "workspaces/demo/.agents/plugins/notes/plugin.json",
-      JSON.stringify({
-        schemaVersion: 1,
-        id: "notes",
-        name: "Notes Plugin",
-        version: "1.0.0",
-        permissions: ["tool:alias"],
-        tools: [{ name: "write_note", extends: "write_file", riskLevel: "L1" }]
-      })
-    );
+    await writePlugin("notes", {
+      schemaVersion: 1,
+      id: "notes",
+      name: "Notes Plugin",
+      version: "1.0.0",
+      permissions: ["tool:alias"],
+      tools: [{ name: "write_note", extends: "write_file", riskLevel: "L1" }]
+    });
     let release!: () => void;
     const gate = new Promise<void>((resolve) => {
       release = resolve;
@@ -490,6 +770,7 @@ describe("declarative plugins", () => {
       return assistantText("done");
     });
     const app = await makeApp({ HARNESS_TOOL_POLICY: "allow" }, () => provider);
+    expect((await setPlugin(app, "notes", true)).statusCode).toBe(200);
     const taskId = await createTask(app);
     await vi.waitFor(() => expect(paused).toBe(true));
     // Uninstall the plugin directory without any explicit API refresh.
