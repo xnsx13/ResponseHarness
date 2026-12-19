@@ -14,6 +14,9 @@ importers:
       '@response-harness/core':
         specifier: workspace:*
         version: link:packages/core
+      '@response-harness/extensions':
+        specifier: workspace:*
+        version: link:packages/extensions
       '@response-harness/provider':
         specifier: workspace:*
         version: link:packages/provider
@@ -47,6 +50,9 @@ importers:
       '@response-harness/core':
         specifier: workspace:*
         version: link:../../packages/core
+      '@response-harness/extensions':
+        specifier: workspace:*
+        version: link:../../packages/extensions
       '@response-harness/provider':
         specifier: workspace:*
         version: link:../../packages/provider
@@ -126,6 +132,15 @@ importers:
       zod:
         specifier: ^3.24.2
         version: 3.25.76
+
+  packages/extensions:
+    dependencies:
+      '@response-harness/core':
+        specifier: workspace:*
+        version: link:../core
+      '@response-harness/tools':
+        specifier: workspace:*
+        version: link:../tools
 
   packages/provider:
     dependencies:

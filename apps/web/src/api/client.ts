@@ -7,6 +7,10 @@ import type {
   ConfigSnapshot,
   ConfigStatus,
   CreateSessionRequest,
+  ExtensionAuditEntry,
+  ExtensionSnapshot,
+  McpServerInput,
+  McpServerUpdateInput,
   CreateTaskRequest,
   FileContent,
   FileEntry,
@@ -245,7 +249,62 @@ export const api = {
       method: "PUT"
     }),
   deleteWorkflow: (id: string): Promise<void> =>
-    request<void>(`/api/v1/config/workflows/${encodeURIComponent(id)}`, { method: "DELETE" })
+    request<void>(`/api/v1/config/workflows/${encodeURIComponent(id)}`, { method: "DELETE" }),
+
+  extensions: (workspaceId?: string): Promise<ExtensionSnapshot> =>
+    request<ExtensionSnapshot>(
+      `/api/v1/extensions${
+        workspaceId === undefined || workspaceId === ""
+          ? ""
+          : `?workspace=${encodeURIComponent(workspaceId)}`
+      }`
+    ),
+  refreshExtensions: (workspaceId?: string): Promise<ExtensionSnapshot> =>
+    request<ExtensionSnapshot>(
+      "/api/v1/extensions/refresh",
+      json(workspaceId === undefined || workspaceId === "" ? {} : { workspaceId })
+    ),
+  extensionAudit: (limit = 100): Promise<{ entries: ExtensionAuditEntry[] }> =>
+    request<{ entries: ExtensionAuditEntry[] }>(
+      `/api/v1/extensions/audit?limit=${encodeURIComponent(String(limit))}`
+    ),
+  setSkillEnabled: (
+    name: string,
+    enabled: boolean,
+    workspaceId?: string
+  ): Promise<ExtensionSnapshot> =>
+    request<ExtensionSnapshot>(
+      `/api/v1/extensions/skills/${encodeURIComponent(name)}${
+        workspaceId === undefined || workspaceId === ""
+          ? ""
+          : `?workspace=${encodeURIComponent(workspaceId)}`
+      }`,
+      { ...json({ enabled }), method: "PUT" }
+    ),
+  setPluginEnabled: (
+    id: string,
+    enabled: boolean,
+    workspaceId?: string
+  ): Promise<ExtensionSnapshot> =>
+    request<ExtensionSnapshot>(
+      `/api/v1/extensions/plugins/${encodeURIComponent(id)}${
+        workspaceId === undefined || workspaceId === ""
+          ? ""
+          : `?workspace=${encodeURIComponent(workspaceId)}`
+      }`,
+      { ...json({ enabled }), method: "PUT" }
+    ),
+  createMcpServer: (body: McpServerInput): Promise<ExtensionSnapshot> =>
+    request<ExtensionSnapshot>("/api/v1/extensions/mcp", json(body)),
+  updateMcpServer: (id: string, body: McpServerUpdateInput): Promise<ExtensionSnapshot> =>
+    request<ExtensionSnapshot>(`/api/v1/extensions/mcp/${encodeURIComponent(id)}`, {
+      ...json(body),
+      method: "PUT"
+    }),
+  deleteMcpServer: (id: string): Promise<ExtensionSnapshot> =>
+    request<ExtensionSnapshot>(`/api/v1/extensions/mcp/${encodeURIComponent(id)}`, {
+      method: "DELETE"
+    })
 };
 
 const TASK_EVENT_TYPES: TaskEventType[] = [

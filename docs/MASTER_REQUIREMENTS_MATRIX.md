@@ -2,12 +2,12 @@
 
 - 项目：Response Harness
 - 审计基线：`f2ba08b9b6d70b076812b063fc4e3bbf2c708878`（`main`）
-- 当前同步基线：`85720df3764a1d56035e8d453d71c5b97786c106`（`main`，2026-12-16）
+- 当前同步基线：`b24ea75987fc61b6a744506b4d29817eac5afe9f`（`main`，2026-12-19，PR #4 / Stage 2 Runtime 合并后）
 - 审计分支：`audit/master-alignment`
-- 日期：2026-12-13（Stage 1 合并后同步：2026-12-14）
+- 日期：2026-12-13（Stage 1 合并后同步：2026-12-14；Stage 2 Runtime 合并后同步：2026-12-19）
 - 规格来源：`spec/PRODUCT_SPEC.md`、`spec/ROADMAP.md`、`spec/AGENT_RUNTIME.md`、`spec/API_SPEC.md`、`spec/ARCHITECTURE.md`、`spec/SECURITY.md`、负责人口述总纲
 - 架构路线：**路线 B 已由负责人确认**（见 `docs/adr/ADR-0001-dsh-compatibility-route-b.md`）：独立运行时 + DSH 基础兼容，不承诺 Cordis L2/L3。
-- 已合并基线：Phase 3 P0 安全加固（PR #1，Merge Commit `909f46a`）与 Stage 1 统一配置中心（PR #2，Merge Commit `85720df`）均已合并至 `main`；本矩阵按最新 `main` 现状计数。
+- 已合并基线：Phase 3 P0 安全加固（PR #1，Merge Commit `909f46a`）、Stage 1 统一配置中心（PR #2，Merge Commit `85720df`）与 Stage 2 Runtime 执行引擎（PR #4，Merge Commit `b24ea75`）均已合并至 `main`；本矩阵按最新 `main` 现状计数。
 
 ## 0. 状态定义与计数规则
 
@@ -27,6 +27,8 @@
 > 2026-12-14 同步：Phase 3 P0（PR #1）与 Stage 1（PR #2）合并后重算计数。Stage 1 使 A2/A3/A4/B11 转为 DONE，A1 由 SCAFFOLD 转为 PARTIAL，A5/A6/A7 由 MISSING 转为 PARTIAL；Phase 3 P0 使 G51/G52 转为 DONE。E44 已为 DONE，B14 仍 BLOCKED，E38 仍 BLOCKED，H58 仍需负责人确认。
 
 > 2026-12-13 路线决策后，E44（DSH 兼容等级决策）由 NEEDS_CONFIRMATION 转为 DONE；H58（云端部署形态）仍需负责人确认。DSH L2/L3 保留 BLOCKED，表示技术不可达且路线 B 明确不支持，不再作为验收阻塞项。
+
+> 2026-12-19 同步：Stage 2 Runtime（PR #4，负责人定义的 Runtime 执行引擎）合并后更新 C19/C27/H62/H65 的证据描述；该项未改变任何 ID 的 DONE/PARTIAL 判定（C19 仍缺显式阶段状态，C27 仍缺计划/测试/Agent 树等，H62 仍缺队列/Worker，H65 仍缺 UI E2E/覆盖率）。Stage 3 扩展基础（Skills/Plugins/MCP）分支实现待验收合并，见 0.3，不计入上方计数。
 
 ### 0.1 Stage 1 合并记录（已合并，计入上方计数）
 
@@ -51,7 +53,34 @@ Stage 1 已通过 PR #2 合并进 `main`：
 | B11 | DeepSeek 默认模型 | DONE | 首次启动默认 DeepSeek、无假密钥、缺 Key 提示、Mock/兼容 Provider 切换、默认值测试 | 真实 DeepSeek E2E 仍受 B14 阻塞 |
 | B13 | 模型路由/选择 | PARTIAL | Agent/任务级模型选择、默认模型、启用/禁用、0–5 次可重试包装 | 无步骤级路由、降级链与费用策略 |
 
-真实 DeepSeek 端到端验证未完成（B14 仍 BLOCKED）；UI 浏览器自动化 E2E 未完成；Stage 2 尚未获得批准，不包含在本节。
+真实 DeepSeek 端到端验证未完成（B14 仍 BLOCKED）；UI 浏览器自动化 E2E 未完成；Stage 2 Runtime 已合并，见 0.2；Stage 3 扩展基础分支实现待验收，见 0.3。
+
+
+### 0.2 Stage 2 Runtime 合并记录（已合并，计入上方计数）
+
+负责人定义的 Stage 2「Runtime 执行引擎」已通过 PR #4 合并进 `main`：
+
+- PR：#4，状态 MERGED（2026-12-18T16:00:01Z）
+- Merge Commit：`b24ea75987fc61b6a744506b4d29817eac5afe9f`
+- 父提交：`361fd18`（`main`）与 `89f81f3`（PR Head）
+- 主线 CI：run `50332843450`（`main`，push，Head `b24ea75`），**success**；测试、类型检查、格式检查、Web 构建、Windows 安装包、产物校验、安装/启动/验证/卸载全部通过
+- 阶段文档：`docs/phase4/STAGE2_RUNTIME_ARCHITECTURE.md`、`docs/phase4/STAGE2_FINAL_REPORT.md`
+- 说明：该阶段按负责人明确授权覆盖旧路线图中“Stage 2 = Skills/Plugins/MCP”的编号；Skills/Plugins/MCP 由后续阶段（本矩阵 0.3）承接。
+
+### 0.3 Stage 3 扩展基础（分支实现，待验收合并，不计入计数）
+
+分支 `feature/stage3-extensions` 已实现路线 B 扩展基础，待负责人验收合并后重算矩阵计数：
+
+| 对应 ID | 分支实现证据 | 验收后预期 |
+| --- | --- | --- |
+| E37 | `packages/extensions/src/plugins.ts`、`apps/api/src/extension-service.ts`、声明式 manifest 校验与测试 | 声明式 Plugin 基础可用；仍不包含 Cordis/代码模块 |
+| E39/E40/E41 | `packages/extensions/src/skills.ts`、`skill` 工具、`tests/extensions.test.ts`（优先级/冲突/frontmatter/热更新/运行中禁用） | `.agents/skills`、`.dsh/skills` 内容发现与受控调用可用 |
+| E42 | `packages/extensions/src/mcp.ts`、`apps/api/src/extension-service.ts`、`tests/fixtures/fake-mcp-server.mjs`、11 项扩展测试 | 独立 MCP stdio 客户端、工具/资源发现、审批、超时/取消/断连/隔离可用；不含远程 MCP |
+| E43 | 权限校验（`prompt:append`、`tool:alias`）、风险只增、扩展启停/卸载、`data/extensions-audit.jsonl` 审计 | 受控权限与生命周期、可审计；无代码隔离沙箱（后续阶段） |
+
+- 架构文档：`docs/phase4/STAGE3_EXTENSIONS_ARCHITECTURE.md`
+- 阶段报告：`docs/phase4/STAGE3_FINAL_REPORT.md`
+- 未合并前不将 E37/E39/E40/E41/E42/E43 标记为 DONE。
 
 ## A. 配置与可扩展核心（7 项）
 
@@ -85,7 +114,7 @@ Stage 1 已通过 PR #2 合并进 `main`：
 | C16 | 代码强制预算 | DONE | `packages/core/src/budget.ts` | `tests/budget.test.ts`、Agent/API 测试 | 无费用预算（规格为“可估算时”）；无并发预算 | 后续增加费用/并发预算字段 | A1 |
 | C17 | 工具 Schema 校验与结构化结果 | DONE | `packages/core/src/tool-registry.ts` | `tests/tool-registry.test.ts` | 无（基础能力可用） | 新工具沿用 defineTool | 无 |
 | C18 | 风险等级与审批 | DONE | `packages/core/src/agent.ts`、`apps/api/src/runner.ts`、`ApprovalCard.tsx` | 审批/拒绝/allow_always/API 测试；Phase 3 P0-2 已确保 L2 命令不可持久化审批 | 无（当前审批边界完成） | 保持审批边界，后续沙箱化命令 | G52 |
-| C19 | 显式任务状态机与非法转换拒绝 | PARTIAL | `packages/core/src/types.ts`、`apps/api/src/runner.ts` | 任务状态/取消/恢复测试 | 只有 queued/running/waiting_approval + 终态；无 CREATED/ANALYZING/PLANNING/VERIFYING；无显式转换表 | 定义状态机与转换校验，事件记录每次转换 | C20/C24 |
+| C19 | 显式任务状态机与非法转换拒绝 | PARTIAL | `packages/core/src/types.ts`、`apps/api/src/runtime/task-lifecycle.ts`、`runtime-engine.ts` | 显式合法迁移表与非法转换 409（`task_invalid_state`）；新增 `pausing`/`paused`；`tests/runtime.test.ts` 20 项覆盖创建/启动/暂停/恢复/取消与并发竞态；`tests/extensions.test.ts` 通过 Runtime 执行扩展任务 | 仍无 CREATED/ANALYZING/PLANNING/VERIFYING 等阶段状态 | 后续 Planner/阶段化任务时再扩展状态机并保持事件记录 | C20/C24 |
 | C20 | Planner：生成可审查计划 | MISSING | 无 | 无 | 无计划生成、计划事件、计划 UI、计划确认 | 在 Agent Loop 前增加 Planner 阶段；计划作为事件持久化 | A1、C21 |
 | C21 | Context Engine：上下文构造/压缩/项目摘要 | MISSING | `agent.ts` 只拼 system + user + 历史消息 | 无 | 无项目摘要、文件检索、历史压缩、上下文预算策略 | 新增 Context Provider 接口与压缩器；接入事件历史 | C22、A1 |
 | C22 | 项目分析器（语言/包管理器/入口/测试命令） | MISSING | 无 | 无 | 无项目元数据、语言检测、测试命令识别 | 新增 `project_metadata` 工具与 Analyzer 包 | C21、D29 |
@@ -93,7 +122,7 @@ Stage 1 已通过 PR #2 合并进 `main`：
 | C24 | 阶段总结、决策记录、测试结果展示 | MISSING | 无 | 无 | 无 plan/summary/decision/test 事件类型与 UI | 扩展 TaskEventType 与 task-view；增加阶段总结面板 | C19–C23 |
 | C25 | 多 Agent 协作 | MISSING | 单 `Agent` 类 | 无 | 无 Agent 注册表、角色、消息路由、并发/汇总 | 新增 Orchestrator 与子 Agent；先做只读并行分析，再做写操作协调 | A1、C24 |
 | C26 | Memory | MISSING | 无 | 无 | 无长期记忆存储、作用域、读写工具、上下文注入 | 设计项目/用户/会话三级记忆；默认关闭，需可审计/可删除 | A1、C21 |
-| C27 | 实时进度反馈 | PARTIAL | SSE `message.delta`/`tool.*`/状态徽章/计时器 | SSE 重连与事件测试；Phase 1 手工 UI 验证（外部） | 无阶段进度、计划完成度、测试进度、Agent 树 | 扩展事件协议与 UI timeline；保留现有 SSE | C24 |
+| C27 | 实时进度反馈 | PARTIAL | SSE `message.delta`/`tool.*`/`task.progress`/`task.log`/`usage.updated`；`TaskItem` 进度条与执行日志 | SSE 重连与事件测试；Stage 2 `tests/runtime.test.ts` 覆盖进度/日志/用量事件；Phase 1 手工 UI 验证（外部） | 无计划完成度、测试进度、Agent 树；进度百分比为预算消耗近似值 | 扩展事件协议与 UI timeline；保留现有 SSE | C24 |
 | C28 | 测试结果展示 | PARTIAL | 工具卡片展示 `run_command` 输出 | 命令工具测试 | 无测试摘要、通过/失败计数、结构化测试事件 | 与 C23 统一设计测试事件与 UI | C23、C24 |
 
 ## D. 工具与编辑（8 项）
@@ -155,10 +184,10 @@ Stage 1 已通过 PR #2 合并进 `main`：
 | H59 | 公开开源与许可证 | DONE | `LICENSE`（MIT）、README、CONTRIBUTING、SECURITY、Issue/PR 模板 | 许可证审计文档；GitHub 公开仓库 | 无 CODE_OF_CONDUCT；无正式 Release | 补社区治理文件；Release 需单独授权 | 无 |
 | H60 | 社区贡献 | PARTIAL | `CONTRIBUTING.md`、Issue/PR 模板、CI | CI 运行 | 无 CODE_OF_CONDUCT、无治理/评审 SLA、无 release 流程 | 补行为准则、维护者流程、发布流程 | H59 |
 | H61 | 数据库、队列、对象存储 | MISSING | `store.json` + `events/*.jsonl` 单进程 | 持久化/恢复测试 | 无 PostgreSQL/Redis/队列/S3；不支持多实例 | 云端阶段引入；本地保持 JSON 作为轻量模式 | G53/G54 |
-| H62 | 多实例与任务恢复 | PARTIAL | `Store` 事件日志、`recoverInterrupted` | 持久化/重启测试 | 中断任务只能标记 cancelled；无队列/租约/Worker 恢复 | 引入任务队列与租约；先从单机多进程测试开始 | H61 |
+| H62 | 多实例与任务恢复 | PARTIAL | `Store` 事件日志、`RuntimeEngine.recoverInterrupted`、`CheckpointStore`、`data/checkpoints/<taskId>.json` | 持久化/重启测试；Stage 2 支持 `paused` 任务跨重启从检查点恢复（同进程/重启一致、当前 Prompt/配置重新解析），运行中中断任务仍安全关闭为 cancelled | 无排队/多实例/租约/Worker 恢复；仅单进程本地检查点 | 引入任务队列与租约；先从单机多进程测试开始 | H61 |
 | H63 | 可观测性（OTel/Trace/Metrics） | MISSING | 仅 Fastify/console 日志；`/health` | 无 | 无 Trace、指标、结构化审计、告警 | 云端前接入 OTel；先定义任务/工具/模型指标 | H61 |
 | H64 | 配额、计费、用量 | MISSING | task 内有 token 用量字段 | 事件/详情展示 usage | 无用量记录 API、配额、计费、限流 | 先做 usage_records 与单用户预算；计费后置 | G54/H61 |
-| H65 | 测试覆盖完整性 | PARTIAL | 14 个 Vitest 文件，232 项通过（本地 231 通过/1 跳过；CI 232 通过） | 主线 CI run 49810844201 | 无自动化 UI E2E、无租户/沙箱/多 Agent/Skills/Plugins/MCP 测试；无覆盖率阈值 | 按能力域补测试；CI 增加覆盖率与安全场景 | 各阶段 |
+| H65 | 测试覆盖完整性 | PARTIAL | `main` 基线 15 个 Vitest 文件 254 项（本地 253 通过/1 跳过；CI run 50332843450 success）；Stage 3 分支新增 `tests/extensions.test.ts` 11 项（分支共 16 文件 265 项：本地 264 通过/1 跳过，待验收） | 主线 CI run 50332843450；Stage 3 分支本地验证与 CI 见阶段报告 | 仍无自动化浏览器 UI E2E、无租户/沙箱/多 Agent 测试、无覆盖率阈值；Stage 3 测试尚未计入 `main` | 按能力域补测试；CI 增加覆盖率与安全场景 | 各阶段 |
 | H66 | 正式发布、签名、自动更新 | MISSING | 无 Release；安装包未签名 | 无 | 无签名、图标、自动更新、SBOM、发布流水线 | 发布阶段统一做；默认 draft Release，人工确认 | H59/H60 |
 
 ## 1. 关键结论

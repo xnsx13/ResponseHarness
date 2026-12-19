@@ -21,6 +21,7 @@ import {
 } from "@response-harness/core";
 import { createCommandTool, createGitTools, createWorkspaceTools } from "@response-harness/tools";
 import type { ConfigService } from "../config-service.js";
+import type { ExtensionService } from "../extension-service.js";
 import type { EventHub } from "../events.js";
 import type { ModelRegistry } from "../models.js";
 import type { ApiSettings } from "../settings.js";
@@ -44,6 +45,7 @@ export interface RuntimeEngineDeps {
   models: ModelRegistry;
   config: ConfigService;
   gitAvailable: boolean;
+  extensions?: ExtensionService;
 }
 
 interface ActiveTask {
@@ -750,7 +752,7 @@ export class RuntimeEngine {
     entry: ActiveTask,
     checkpoint?: TaskCheckpoint
   ): Promise<void> {
-    const { settings, store, models, config, gitAvailable } = this.deps;
+    const { settings, store, models, config, gitAvailable, extensions } = this.deps;
     let modelInfo: UsageModelInfo = {
       modelId: task.modelId,
       providerKind: "unknown",
@@ -788,6 +790,9 @@ export class RuntimeEngine {
 
       const workspace = workspacePath(settings.workspaceRoot, task.workspaceId);
       await assertWorkspaceDirectory(workspace);
+      if (extensions) {
+        await extensions.refresh({ id: task.workspaceId, dir: workspace });
+      }
       const { provider, record } = await models.resolve(task.modelId);
       modelInfo = {
         modelId: record.id,
@@ -825,6 +830,11 @@ export class RuntimeEngine {
           baseRegistry.register(tool);
         }
       }
+      if (extensions) {
+        for (const tool of extensions.createContributedTools(baseRegistry)) {
+          if (!baseRegistry.has(tool.name)) baseRegistry.register(tool);
+        }
+      }
       const configuredRegistry = config.applyToolConfig(baseRegistry, resolvedAgent.agent);
       const registry = instrumentToolRegistry(configuredRegistry, {
         finished: (toolName, outcome) => {
@@ -835,11 +845,18 @@ export class RuntimeEngine {
           );
         }
       });
-      const systemPrompt = config.systemPrompt(resolvedAgent, {
+      const baseSystemPrompt = config.systemPrompt(resolvedAgent, {
         workspace: task.workspaceId,
         task: task.prompt,
         model: record.model
       });
+      const extensionPrompt = extensions?.systemPromptContribution() ?? "";
+      const systemPrompt =
+        extensionPrompt === ""
+          ? baseSystemPrompt
+          : `${baseSystemPrompt}
+
+${extensionPrompt}`;
 
       const agent = new Agent({
         provider: gateway,

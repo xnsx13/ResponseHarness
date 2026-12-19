@@ -11,11 +11,17 @@ import type {
   TaskEvent,
   TaskEventType,
   TaskInfo,
+  ExtensionSettings,
+  McpServerConfig,
   ToolConfigRecord,
   ToolPolicy,
   WorkflowConfig
 } from "@response-harness/core";
-import { emptyConfigCenter } from "@response-harness/core";
+import {
+  emptyConfigCenter,
+  emptyExtensionSettings,
+  normalizeExtensionSettings
+} from "@response-harness/core";
 
 export interface ModelConfigRecord {
   id: string;
@@ -47,6 +53,7 @@ export interface StoreData {
   modelConfigs: ModelConfigRecord[];
   settings: StoreSettings;
   config: ConfigCenterData;
+  extensions: ExtensionSettings;
 }
 
 function emptyData(): StoreData {
@@ -56,7 +63,8 @@ function emptyData(): StoreData {
     tasks: [],
     modelConfigs: [],
     settings: { toolPolicy: "ask", autoApproved: {} },
-    config: emptyConfigCenter()
+    config: emptyConfigCenter(),
+    extensions: emptyExtensionSettings()
   };
 }
 
@@ -186,7 +194,8 @@ export class Store {
             ? parsed.settings.autoApproved
             : {}
       },
-      config: normalizeConfig(parsed.config)
+      config: normalizeConfig(parsed.config),
+      extensions: normalizeExtensionSettings(parsed.extensions)
     };
     for (const task of this.data.tasks) {
       if (task.agentId === undefined) task.agentId = null;
@@ -426,6 +435,39 @@ export class Store {
     await this.save();
     return true;
   }
+  /* Stage 3 extension settings */
+
+  get extensionSettings(): ExtensionSettings {
+    return this.data.extensions;
+  }
+
+  async setSkillEnabled(name: string, enabled: boolean): Promise<void> {
+    this.data.extensions.skills = { ...this.data.extensions.skills, [name]: enabled };
+    await this.save();
+  }
+
+  async setPluginEnabled(id: string, enabled: boolean): Promise<void> {
+    this.data.extensions.plugins = { ...this.data.extensions.plugins, [id]: enabled };
+    await this.save();
+  }
+
+  async upsertMcpServer(config: McpServerConfig): Promise<void> {
+    const index = this.data.extensions.mcpServers.findIndex((item) => item.id === config.id);
+    if (index >= 0) this.data.extensions.mcpServers[index] = { ...config, args: [...config.args] };
+    else this.data.extensions.mcpServers.push({ ...config, args: [...config.args] });
+    await this.save();
+  }
+
+  async removeMcpServer(id: string): Promise<boolean> {
+    const before = this.data.extensions.mcpServers.length;
+    this.data.extensions.mcpServers = this.data.extensions.mcpServers.filter(
+      (item) => item.id !== id
+    );
+    if (this.data.extensions.mcpServers.length === before) return false;
+    await this.save();
+    return true;
+  }
+
   /* Stage 1 configuration center */
 
   get config(): ConfigCenterData {

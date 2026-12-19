@@ -556,7 +556,7 @@ export function SettingsView() {
           </p>
         </section>
 
-        <ConfigurationCenter />
+        <ConfigurationCenter workspaceId={state.workspaceId} />
 
         <section className="settings-card">
           <h2>工具策略</h2>

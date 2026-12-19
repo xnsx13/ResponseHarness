@@ -21,7 +21,11 @@ import {
   type TaskInfo,
   type TaskOptions,
   type TaskState,
-  type WorkspaceInfo
+  type WorkspaceInfo,
+  extensionRefreshSchema,
+  extensionToggleSchema,
+  mcpServerInputSchema,
+  mcpServerUpdateSchema
 } from "@response-harness/core";
 import {
   gitDiff,
@@ -33,6 +37,7 @@ import {
 import { resolveChange } from "./changes.js";
 import { ConfigService } from "./config-service.js";
 import { EventHub } from "./events.js";
+import { ExtensionService } from "./extension-service.js";
 import { createFileKeyStore, type KeyCodec } from "./keystore.js";
 import { isLoopbackAddress } from "./loopback.js";
 import { ModelRegistry } from "./models.js";
@@ -77,6 +82,8 @@ export interface BuildAppOptions {
   gitAvailable?: boolean;
   /** Replaces provider construction; used by tests. */
   providerFactory?: (record: ModelConfigRecord) => ModelProvider;
+  /** Overrides the user home directory used for user-level skills/plugins. */
+  homeDir?: string;
 }
 
 const STATUS_BY_CODE: Record<ErrorCode, number> = {
@@ -197,7 +204,24 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   const gitAvailable = options.gitAvailable ?? (await probeGit(settings.gitPath));
   const config = new ConfigService(store, models, settings, { gitAvailable });
   await config.seed();
-  const runner = new RuntimeEngine({ settings, store, hub, models, config, gitAvailable });
+  const extensions = new ExtensionService({
+    settings,
+    store,
+    builtinTools: () => config.builtinToolCatalogEntries(),
+    ...(options.homeDir === undefined ? {} : { homeDir: options.homeDir })
+  });
+  await extensions.init();
+  config.setExtensionToolProvider(() => extensions.toolCatalogEntries());
+  await extensions.refresh(null);
+  const runner = new RuntimeEngine({
+    settings,
+    store,
+    hub,
+    models,
+    config,
+    gitAvailable,
+    extensions
+  });
   await runner.recoverInterrupted();
 
   const app = Fastify({
@@ -212,6 +236,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
 
   app.addHook("onClose", async () => {
     await runner.shutdown();
+    await extensions.close();
   });
 
   // Configuration changes contain model endpoints and tool policy. The API is
@@ -222,7 +247,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     // Use the matched route pattern, not the raw URL: percent-encoded paths can
     // reach the same handler while evading a raw-string check.
     const pathname = (request.routeOptions.url ?? "").replace(/\/$/, "");
-    if (!/^\/api\/v1\/(settings|models|config)(\/|$)/.test(pathname)) return;
+    if (!/^\/api\/v1\/(settings|models|config|extensions)(\/|$)/.test(pathname)) return;
     if (pathname === "/api/v1/config/validate") return;
     if (!isLoopbackAddress(request.ip)) {
       throw new HarnessError(
@@ -280,6 +305,14 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     const absolute = workspacePath(settings.workspaceRoot, parsed.data);
     await assertWorkspaceDirectory(absolute);
     return absolute;
+  };
+
+  const optionalExtensionWorkspace = async (
+    workspaceId: string | undefined
+  ): Promise<{ id: string; dir: string } | null> => {
+    if (workspaceId === undefined || workspaceId === "") return null;
+    const dir = await requireWorkspace(workspaceId);
+    return { id: workspaceId, dir };
   };
 
   const detailOf = (task: TaskInfo): TaskDetail => buildTaskDetail(task, store.readEvents(task.id));
@@ -391,6 +424,57 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     await config.removeWorkflow(param(request, "id"));
     return reply.code(204).send();
   });
+
+  /* Stage 3 extensions: Skills / declarative plugins / MCP */
+
+  app.get("/api/v1/extensions", async (request) => {
+    const workspace = await optionalExtensionWorkspace(queryValue(request, "workspace"));
+    return extensions.refreshFromApi(workspace);
+  });
+
+  app.post("/api/v1/extensions/refresh", async (request) => {
+    const body = parseBody(extensionRefreshSchema, request.body ?? {});
+    const workspace = await optionalExtensionWorkspace(body.workspaceId);
+    return extensions.refreshFromApi(workspace);
+  });
+
+  app.get("/api/v1/extensions/audit", async (request) => {
+    const raw = Number(queryValue(request, "limit") ?? 100);
+    return { entries: extensions.auditLog(Number.isFinite(raw) ? raw : 100) };
+  });
+
+  app.put("/api/v1/extensions/skills/:name", async (request) => {
+    const body = parseBody(extensionToggleSchema, request.body);
+    const workspaceId = queryValue(request, "workspace");
+    if (workspaceId !== undefined && workspaceId !== "") {
+      await extensions.refresh(await optionalExtensionWorkspace(workspaceId));
+    }
+    return extensions.setSkillEnabled(param(request, "name"), body.enabled);
+  });
+
+  app.put("/api/v1/extensions/plugins/:id", async (request) => {
+    const body = parseBody(extensionToggleSchema, request.body);
+    const workspaceId = queryValue(request, "workspace");
+    if (workspaceId !== undefined && workspaceId !== "") {
+      await extensions.refresh(await optionalExtensionWorkspace(workspaceId));
+    }
+    return extensions.setPluginEnabled(param(request, "id"), body.enabled);
+  });
+
+  app.post("/api/v1/extensions/mcp", async (request, reply) => {
+    const body = parseBody(mcpServerInputSchema, request.body);
+    const snapshot = await extensions.createMcpServer(body);
+    return reply.code(201).send(snapshot);
+  });
+
+  app.put("/api/v1/extensions/mcp/:id", async (request) => {
+    const body = parseBody(mcpServerUpdateSchema, request.body);
+    return extensions.updateMcpServer(param(request, "id"), body);
+  });
+
+  app.delete("/api/v1/extensions/mcp/:id", async (request) =>
+    extensions.removeMcpServer(param(request, "id"))
+  );
 
   /* Workspaces, files and git */
 
