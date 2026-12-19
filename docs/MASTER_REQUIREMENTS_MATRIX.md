@@ -86,6 +86,7 @@ Stage 1 已通过 PR #2 合并进 `main`：
 - 架构文档：`docs/phase4/STAGE3_EXTENSIONS_ARCHITECTURE.md`
 - 阶段报告：`docs/phase4/STAGE3_FINAL_REPORT.md`
 - 验收修复报告：`docs/phase4/STAGE3_ACCEPTANCE_FIX_REPORT.md`
+- 项目进度跟踪器：`docs/PROJECT_COMPLETION_TRACKER.md`
 - 未合并前不将 E37/E39/E40/E41/E42/E43 标记为 DONE；合并验收后再同步最终计数。
 
 ## A. 配置与可扩展核心（7 项）

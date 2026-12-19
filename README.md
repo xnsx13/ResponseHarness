@@ -11,7 +11,7 @@ An independently implemented AI coding harness. V0.2 是**本机可信开发**�
 - [配置与数据目录](docs/CONFIGURATION.md)
 - [常见问题排查](docs/TROUBLESHOOTING.md)
 - [开发者贡献指南](CONTRIBUTING.md) · [架构说明](docs/ARCHITECTURE.md) · [安全策略](SECURITY.md)
-- [依赖许可证汇总](docs/DEPENDENCIES.md) · [阶段路线图](docs/MASTER_ROADMAP.md) · [Roadmap（历史）](docs/ROADMAP.md)
+- [依赖许可证汇总](docs/DEPENDENCIES.md) · [阶段路线图](docs/MASTER_ROADMAP.md) · [项目完成度跟踪器](docs/PROJECT_COMPLETION_TRACKER.md) · [Roadmap（历史）](docs/ROADMAP.md)
 
 ## 功能状态
 

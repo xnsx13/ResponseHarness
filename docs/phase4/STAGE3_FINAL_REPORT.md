@@ -6,8 +6,9 @@
 - 实现提交：`d015178df06b0ad156a8fd6fd1d2f5e31143af2f`（`feat: add Stage 3 skills, declarative plugins and MCP extensions`）
 - PR：#5（https://github.com/xnsx13/ResponseHarness/pull/5，OPEN）
 - Windows CI（实现提交）：run `50478616661`（`workflow_dispatch`，Head `d015178df06b0ad156a8fd6fd1d2f5e31143af2f`，https://github.com/xnsx13/ResponseHarness/actions/runs/50478616661），**success**
-- 验收阻塞修复：Plugin 默认禁用与路线图阶段编号同步已完成，修复提交 `dfa647798e82c15566ac9cfd9a0d0d817f869887`，Windows CI run `50494247047` **success**；最新修复提交、测试与文档提交后最终 Head CI 证据见 `docs/phase4/STAGE3_ACCEPTANCE_FIX_REPORT.md` 与 PR #5 最新记录
-- 状态：**分支实现、本地验证、实现提交与验收修复提交 Windows CI 均通过；文档证据提交后的最终 Head CI 以 PR #5 最新 checks 为准，等待负责人重新审查、验收（未合并）**
+- 验收阻塞修复：Plugin 默认禁用与路线图阶段编号同步已完成，修复提交 `dfa647798e82c15566ac9cfd9a0d0d817f869887`，Windows CI run `50494247047` **success**
+- 文档证据提交与最新已验证 Head：`758fc75c42d83468d8d83c0c60aee4d55d108f66`，Windows CI run `50494837072` **success**（测试/类型检查/格式/Web 构建/Windows 安装包/安装启动健康检查卸载全部通过）
+- 状态：**ACCEPTANCE_READY（验收就绪）——实现、本地验证与 Windows CI 均通过；PR #5 保持 OPEN、未合并，等待负责人最终验收与合并授权；本跟踪器/报告同步提交后的最终 Head CI 以 PR #5 最新记录为准**
 
 ## 1. 范围与结果
 
@@ -32,7 +33,7 @@
 | 审计 | 完成 | `data/extensions-audit.jsonl` 持久化与 `/api/v1/extensions/audit`；Plugin 区分 `plugin.discovered`/`plugin.enable`/`plugin.disable`/`plugin.enable_failed` |
 | Stage 2 合并后文档同步与路线图编号同步 | 完成 | `README.md`、`docs/MASTER_ROADMAP.md` 正式 13 阶段顺序、`docs/MASTER_REQUIREMENTS_MATRIX.md` 与 STAGE3 文档同步 |
 | 完整测试与安全回归 | 完成（本地） | 16 个测试文件，274 项：273 通过、1 跳过；原有 15 文件 254 项全部通过；`tests/extensions.test.ts` 20 项通过 |
-| Windows CI / PR / 负责人验收 | 实现提交 CI 完成；验收修复最新 Head CI 见验收修复报告；验收待重新进行 | PR #5 已创建（OPEN）；实现提交 Windows CI run 50478616661 **success**；未合并，等待负责人重新审查与验收 |
+| Windows CI / PR / 负责人验收 | 实现与验收修复/文档提交 Windows CI 均通过；**验收就绪，等待负责人授权合并** | PR #5 已创建（OPEN / MERGEABLE）；实现提交 run `50478616661`、修复提交 run `50494247047`、文档提交 Head `758fc75` run `50494837072` 均 **success**；未合并 |
 
 ## 2. 主要变更文件
 
@@ -44,9 +45,9 @@
   - `src/plugins.ts`：声明式 Plugin 发现、严格校验、权限/风险/冲突检查
   - `src/mcp.ts`：`McpConnection`、`McpClientManager`、stdio JSON-RPC、超时/取消/断连/回收
 - `apps/api/src/extension-service.ts`：扩展编排、工具/Prompt 贡献、MCP CRUD、审计
-- `tests/extensions.test.ts`（11 项）：Skills、Plugins、MCP、权限、审批、热更新、重启持久化、回环保护
+| `tests/extensions.test.ts`（20 项）：Skills、Plugins、MCP、权限、审批、热更新、重启持久化、回环保护 |
 - `tests/fixtures/fake-mcp-server.mjs`：本地假 MCP stdio 服务器（工具/资源/慢调用/失败/崩溃）
-- `docs/phase4/STAGE3_EXTENSIONS_ARCHITECTURE.md`、`docs/phase4/STAGE3_FINAL_REPORT.md`、`docs/phase4/STAGE3_ACCEPTANCE_FIX_REPORT.md`
+- `docs/phase4/STAGE3_EXTENSIONS_ARCHITECTURE.md`、`docs/phase4/STAGE3_FINAL_REPORT.md`、`docs/phase4/STAGE3_ACCEPTANCE_FIX_REPORT.md`、`docs/PROJECT_COMPLETION_TRACKER.md`
 
 ### 修改
 
@@ -98,8 +99,8 @@
 - 实现提交 Windows CI：run `50478616661`（`workflow_dispatch`，Head `d015178df06b0ad156a8fd6fd1d2f5e31143af2f`，https://github.com/xnsx13/ResponseHarness/actions/runs/50478616661）：**success**
   - Check runtime and lockfile、Install dependencies（`--frozen-lockfile`）、Test、Typecheck、Format check、Build web assets、Build Windows installers、Verify installer artifacts、Install/start/verify/uninstall、Upload Windows artifacts 全部通过；
   - 同一 Head 的 check-run `Windows 22 / test and package` 为 success。
-- 验收阻塞修复提交 Windows CI：run `50494247047`（`workflow_dispatch`，Head `dfa647798e82c15566ac9cfd9a0d0d817f869887`，https://github.com/xnsx13/ResponseHarness/actions/runs/50494247047）：**success**；Check runtime and lockfile、Install dependencies（`--frozen-lockfile`）、Test、Typecheck、Format check、Build web assets、Build Windows installers、Verify installer artifacts、Install/start/verify/uninstall、Upload Windows artifacts 全部通过。
-- 文档证据提交后的最终 Head CI 以 PR #5 最新 checks/运行记录为准（重新触发确认，不复用旧提交 CI）。
+- 文档证据提交 Head：`758fc75c42d83468d8d83c0c60aee4d55d108f66`，Windows CI run `50494837072`（https://github.com/xnsx13/ResponseHarness/actions/runs/50494837072）：**success**；Check runtime and lockfile、Install dependencies（`--frozen-lockfile`）、Test、Typecheck、Format check、Build web assets、Build Windows installers、Verify installer artifacts、Install/start/verify/uninstall、Upload Windows artifacts 全部通过。
+- 最新 PR Head 以 PR #5 页面与 `docs/PROJECT_COMPLETION_TRACKER.md` 为准；本报告/跟踪器同步提交后的最终 Head Windows CI 会在最新 Head 上重新触发确认，不复用旧提交 CI。
 
 ## 7. 已知限制与风险
 
@@ -110,10 +111,10 @@
 - 热更新在刷新/下一次技能或别名调用/下一次任务生效；已进行中的模型请求不打断。
 - 未使用真实第三方 DSH Skill/Plugin 包或真实第三方 MCP 服务器做端到端验证（仅本地夹具与假 MCP stdio 服务器）；未提供浏览器自动化 UI E2E。
 - 真实 DeepSeek E2E 仍受 B14（无可用 Key）阻塞，与上一阶段一致。
-- 矩阵 0.3 中 E37/E39/E40/E41/E42/E43 仍保持未完成计数，待本阶段合并后再同步最终计数与 README 合并状态。
+- 矩阵 0.3 中 E37/E39/E40/E41/E42/E43 按分支实现与测试证据记为 PARTIAL（未合并不计 DONE），待 PR #5 验收合并后再同步最终计数与 README 合并状态。
 
 ## 8. 下一步
 
-1. 等待 PR #5 验收阻塞修复提交的最新 Head Windows CI 与负责人重新审查、验收；
-2. 验收通过并合并后，再同步需求矩阵 E 系列最终计数（未合并前保持 PARTIAL/未计 DONE，见 0.3）与最终状态；
-3. 未获批准前不启动 Stage 4，不创建 Tag/Release，不 force push 或重写历史。
+1. 等待负责人对 PR #5（`feature/stage3-extensions`）进行最终验收并明确授权合并；本阶段为强制合并门槛，未获授权不启动 Stage 4；
+2. 负责人以普通 Merge Commit 合并 PR #5 且 `main` CI 成功后，再同步需求矩阵 E 系列最终计数与 README 合并状态；
+3. 未获批准前不合并 PR #5、不启动 Stage 4，不创建 Tag/Release，不 force push 或重写历史。

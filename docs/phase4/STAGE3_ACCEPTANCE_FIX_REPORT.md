@@ -185,6 +185,7 @@
 - `docs/MASTER_REQUIREMENTS_MATRIX.md`：E37/E39/E40/E41/E42/E43 状态与证据、计数、0.3 节、H65、阶段说明。
 - `docs/phase4/STAGE3_EXTENSIONS_ARCHITECTURE.md`：Plugin 状态/默认禁用/显式启用/审计/非沙箱边界。
 - `docs/phase4/STAGE3_FINAL_REPORT.md`：正式阶段定位、修复后测试与验收修复报告引用。
+- `docs/PROJECT_COMPLETION_TRACKER.md`：13 阶段状态、Stage 3 验收就绪明细、CI/提交/分支/PR 证据与下一阶段进入条件。
 - `docs/phase4/STAGE3_ACCEPTANCE_FIX_REPORT.md`：本报告。
 
 ## 8. Git、Windows CI 与 PR 证据
