@@ -6,8 +6,8 @@
 - 实现提交：`d015178df06b0ad156a8fd6fd1d2f5e31143af2f`（`feat: add Stage 3 skills, declarative plugins and MCP extensions`）
 - PR：#5（https://github.com/xnsx13/ResponseHarness/pull/5，OPEN）
 - Windows CI（实现提交）：run `50478616661`（`workflow_dispatch`，Head `d015178df06b0ad156a8fd6fd1d2f5e31143af2f`，https://github.com/xnsx13/ResponseHarness/actions/runs/50478616661），**success**
-- 验收阻塞修复：Plugin 默认禁用与路线图阶段编号同步已完成，最新修复提交、测试与最新 Head Windows CI 证据见 `docs/phase4/STAGE3_ACCEPTANCE_FIX_REPORT.md`
-- 状态：**分支实现、本地验证与实现提交 Windows CI 均通过；验收阻塞修复完成，等待 PR #5 最新 Head CI 确认与负责人重新审查、验收（未合并）**
+- 验收阻塞修复：Plugin 默认禁用与路线图阶段编号同步已完成，修复提交 `dfa647798e82c15566ac9cfd9a0d0d817f869887`，Windows CI run `50494247047` **success**；最新修复提交、测试与文档提交后最终 Head CI 证据见 `docs/phase4/STAGE3_ACCEPTANCE_FIX_REPORT.md` 与 PR #5 最新记录
+- 状态：**分支实现、本地验证、实现提交与验收修复提交 Windows CI 均通过；文档证据提交后的最终 Head CI 以 PR #5 最新 checks 为准，等待负责人重新审查、验收（未合并）**
 
 ## 1. 范围与结果
 
@@ -98,7 +98,8 @@
 - 实现提交 Windows CI：run `50478616661`（`workflow_dispatch`，Head `d015178df06b0ad156a8fd6fd1d2f5e31143af2f`，https://github.com/xnsx13/ResponseHarness/actions/runs/50478616661）：**success**
   - Check runtime and lockfile、Install dependencies（`--frozen-lockfile`）、Test、Typecheck、Format check、Build web assets、Build Windows installers、Verify installer artifacts、Install/start/verify/uninstall、Upload Windows artifacts 全部通过；
   - 同一 Head 的 check-run `Windows 22 / test and package` 为 success。
-- 验收阻塞修复提交后的最新 Head 与 Windows CI 证据见 `docs/phase4/STAGE3_ACCEPTANCE_FIX_REPORT.md`（以 PR #5 最新 checks/运行记录为准）。
+- 验收阻塞修复提交 Windows CI：run `50494247047`（`workflow_dispatch`，Head `dfa647798e82c15566ac9cfd9a0d0d817f869887`，https://github.com/xnsx13/ResponseHarness/actions/runs/50494247047）：**success**；Check runtime and lockfile、Install dependencies（`--frozen-lockfile`）、Test、Typecheck、Format check、Build web assets、Build Windows installers、Verify installer artifacts、Install/start/verify/uninstall、Upload Windows artifacts 全部通过。
+- 文档证据提交后的最终 Head CI 以 PR #5 最新 checks/运行记录为准（重新触发确认，不复用旧提交 CI）。
 
 ## 7. 已知限制与风险
 

@@ -11,13 +11,14 @@
 
 | 验收阻塞问题 | 处理状态 | 证据 |
 | --- | --- | --- |
-| 1. Plugin 新发现默认自动启用 | **已实现 + 已测试（本地）**；最新 Head CI 见第 8 节 | `packages/extensions/src/plugins.ts`、`packages/core/src/extensions.ts`、`apps/api/src/extension-service.ts`、`apps/web/src/components/ConfigurationCenter.tsx`、`tests/extensions.test.ts` |
-| 2. `docs/MASTER_ROADMAP.md` 阶段编号与正式顺序不一致 | **已实现（文档同步）** | `docs/MASTER_ROADMAP.md`、`README.md`、`docs/MASTER_REQUIREMENTS_MATRIX.md`、`docs/phase4/STAGE3_EXTENSIONS_ARCHITECTURE.md`、`docs/phase4/STAGE3_FINAL_REPORT.md` |
+| 1. Plugin 新发现默认自动启用 | **已实现 + 已测试 + 修复提交 Windows CI 通过** | `packages/extensions/src/plugins.ts`、`packages/core/src/extensions.ts`、`apps/api/src/extension-service.ts`、`apps/web/src/components/ConfigurationCenter.tsx`、`tests/extensions.test.ts`；修复提交 `dfa6477`，CI run `50494247047` success |
+| 2. `docs/MASTER_ROADMAP.md` 阶段编号与正式顺序不一致 | **已实现（文档同步）+ 修复提交 Windows CI 通过** | `docs/MASTER_ROADMAP.md`、`README.md`、`docs/MASTER_REQUIREMENTS_MATRIX.md`、`docs/phase4/STAGE3_EXTENSIONS_ARCHITECTURE.md`、`docs/phase4/STAGE3_FINAL_REPORT.md` |
 | 完整本地验证 | **已通过** | `pnpm test`、`pnpm typecheck`、`pnpm format:check`、`pnpm build`、`pnpm --filter @response-harness/desktop bundle` |
-| Windows CI（修复后最新 Head） | **待触发/待回填**（以 PR #5 最新 Head 为准） | 见第 8 节（回填后更新） |
+| Windows CI（修复提交） | **已通过** | run `50494247047`（Head `dfa647798e82c15566ac9cfd9a0d0d817f869887`），全部步骤 success；见第 8 节 |
+| 最新 PR Head Windows CI | 文档证据提交后的最新 Head 以 PR #5 最新 checks/最终交付记录为准 | 见第 8 节说明 |
 | PR #5 合并 / Stage 4 | **未进行** | PR #5 保持 OPEN；未启动 Stage 4 |
 
-**是否具备重新提交验收条件**：代码修复、新增测试、文档同步与本地完整验证已完成；待最新修复提交推送后的 Windows CI 在最新 Head 上成功并回填证据后，即具备重新提交负责人验收的条件。当前**不合并 PR #5、不启动 Stage 4**。
+**是否具备重新提交验收条件**：代码修复、新增测试、文档同步、本地完整验证与修复提交 Windows CI（`50494247047`，Head `dfa6477`）均已完成；文档证据提交后的最新 Head 以 PR #5 checks 与最终交付记录确认。当前**不合并 PR #5、不启动 Stage 4**。
 
 ## 1. 原始问题及原因
 
@@ -188,30 +189,31 @@
 
 ## 8. Git、Windows CI 与 PR 证据
 
-> 本节区分“本地已验证”与“最新 Head CI 已验证”；未确认前不把旧提交 CI 冒充最新提交结果。
+> 本节区分“本地已验证”与“CI 已验证”；未确认前不把旧提交 CI 冒充最新提交结果。
 
 - 修复前 PR #5 Head：`a1902877f336a9c4a636828dfe58ce3d765fd23e`（文档提交）
 - 修复前实现提交：`d015178df06b0ad156a8fd6fd1d2f5e31143af2f`
-- 修复提交：待提交后回填
+- 修复提交：`dfa647798e82c15566ac9cfd9a0d0d817f869887`（`fix: default plugins to disabled and align stage roadmap`）
 - PR #5：https://github.com/xnsx13/ResponseHarness/pull/5 （OPEN，未合并，不新建替代 PR）
-- 修复提交后的 Windows CI：待触发/待回填（必须为最新 PR Head 对应的 `workflow_dispatch` run，包含冻结 lockfile 安装、测试、类型检查、格式检查、Web 构建、Windows 安装包构建、产物校验、安装/启动/健康检查/卸载）
+- 修复提交 Windows CI：run `50494247047`（`workflow_dispatch`，Head `dfa647798e82c15566ac9cfd9a0d0d817f869887`，https://github.com/xnsx13/ResponseHarness/actions/runs/50494247047），**success**；workflow `Windows build`，job `Windows 22 / test and package` 全部步骤 success。
+- 说明：本报告与文档证据提交后的最终 PR Head 会因记录 CI 证据而产生新的文档提交；最终 Head 以 PR #5 页面和最终交付记录为准，并在最新 Head 上重新触发并确认 Windows CI success（不复用旧提交 CI 结果）。
 
 | CI 检查项 | 状态 |
 | --- | --- |
-| 最新修复提交 Head | 待回填 |
-| Windows CI run ID / URL | 待触发/待回填 |
-| 对应 Head 与 PR 最新 Head 一致 | 待确认 |
-| Check runtime and lockfile | 待回填 |
-| Install dependencies（`--frozen-lockfile`） | 待回填 |
-| Test | 待回填 |
-| Typecheck | 待回填 |
-| Format check | 待回填 |
-| Build web assets | 待回填 |
-| Build Windows installers | 待回填 |
-| Verify installer artifacts | 待回填 |
-| Install/start/verify/uninstall | 待回填 |
-| Upload Windows artifacts | 待回填 |
-| `Windows 22 / test and package` check-run | 待确认 |
+| 修复提交 Head | `dfa647798e82c15566ac9cfd9a0d0d817f869887` |
+| Windows CI run ID / URL | `50494247047` / https://github.com/xnsx13/ResponseHarness/actions/runs/50494247047 |
+| 对应 Head 与 PR 最新 Head 一致 | 触发时一致（修复提交）；文档证据提交后最新 Head 以 PR 最新记录为准 |
+| Check runtime and lockfile | success |
+| Install dependencies（`--frozen-lockfile`） | success |
+| Test | success |
+| Typecheck | success |
+| Format check | success |
+| Build web assets | success |
+| Build Windows installers | success |
+| Verify installer artifacts | success |
+| Install/start/verify/uninstall | success |
+| Upload Windows artifacts | success |
+| `Windows 22 / test and package` check-run | success（run `50494247047` job 全部步骤 success） |
 
 ## 9. 未解决问题与已知限制
 
@@ -236,8 +238,9 @@
 | 新增测试覆盖要求的 10 项并验证最终 Prompt/工具注册 | **已测试（本地）** |
 | 原有测试、类型检查、格式检查、Web 构建、Desktop bundle | **已测试（本地通过）** |
 | 正式 13 阶段路线图与 README/矩阵/Stage 3 文档同步 | **已完成** |
-| 修复提交推送至 `feature/stage3-extensions` 并更新 PR #5 | **待执行/回填**（提交后完成，不合并） |
-| 最新 PR Head Windows CI 成功（含安装包验证） | **待触发/待回填** |
+| 修复提交推送至 `feature/stage3-extensions` 并更新 PR #5 | **已完成**（`dfa6477`，PR #5 OPEN，未合并/未新建 PR） |
+| 修复提交 Windows CI（含安装包验证） | **已通过**（run `50494247047`，Head `dfa6477`，全部步骤 success） |
+| 文档证据提交后的最新 PR Head Windows CI | **最新 Head 以 PR #5 checks/最终交付记录为准**（重新触发确认，不复用旧提交） |
 | 不合并 PR #5、不启动 Stage 4、不创建 Tag/Release、不 force push/重写历史 | **已遵守** |
 
-**结论**：代码与文档修复、本地验证已完成；待修复提交推送并确认最新 Head Windows CI 全绿、回填第 8 节证据后，**具备重新提交负责人验收的条件**。本任务在提交、推送与 CI 确认后立即停止，不合并 PR #5，不启动 Stage 4。
+**结论**：代码与文档修复、本地验证、修复提交推送与修复提交 Windows CI（run `50494247047`）均已完成；文档证据提交后的最新 Head 需以 PR #5 最新 checks/最终交付记录确认。确认最新 Head Windows CI 成功后，**具备重新提交负责人验收的条件**。本任务在提交、推送与最新 Head CI 确认后立即停止，不合并 PR #5，不启动 Stage 4。

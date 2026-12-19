@@ -72,7 +72,7 @@ Stage 1 已通过 PR #2 合并进 `main`：
 
 ### 0.3 Stage 3 扩展基础（PR #5 分支实现与验收修复，未合并，按 PARTIAL 证据记录，不计 DONE）
 
-分支 `feature/stage3-extensions`（PR #5，实现提交 `d015178`，文档提交 `a190287`，Windows CI run `50478616661` success）已实现路线 B 扩展基础；当前处于负责人验收阶段（未合并），验收阻塞修复（Plugin 默认禁用、路线图阶段编号同步）已在本分支完成，最新修复提交与 Windows CI 证据见 `docs/phase4/STAGE3_ACCEPTANCE_FIX_REPORT.md`：
+分支 `feature/stage3-extensions`（PR #5，实现提交 `d015178`，文档提交 `a190287`，实现提交 Windows CI run `50478616661` success；验收修复提交 `dfa6477`，Windows CI run `50494247047` success）已实现路线 B 扩展基础；当前处于负责人验收阶段（未合并），验收阻塞修复（Plugin 默认禁用、路线图阶段编号同步）已在本分支完成，最新文档提交后 Head CI 以 PR #5 最新 checks 与 `docs/phase4/STAGE3_ACCEPTANCE_FIX_REPORT.md` 为准：
 
 | 对应 ID | 矩阵状态 | 分支实现证据 | 未完成/限制 |
 | --- | --- | --- | --- |
@@ -193,7 +193,7 @@ Stage 1 已通过 PR #2 合并进 `main`：
 | H62 | 多实例与任务恢复 | PARTIAL | `Store` 事件日志、`RuntimeEngine.recoverInterrupted`、`CheckpointStore`、`data/checkpoints/<taskId>.json` | 持久化/重启测试；Stage 2 支持 `paused` 任务跨重启从检查点恢复（同进程/重启一致、当前 Prompt/配置重新解析），运行中中断任务仍安全关闭为 cancelled | 无排队/多实例/租约/Worker 恢复；仅单进程本地检查点 | 引入任务队列与租约；先从单机多进程测试开始 | H61 |
 | H63 | 可观测性（OTel/Trace/Metrics） | MISSING | 仅 Fastify/console 日志；`/health` | 无 | 无 Trace、指标、结构化审计、告警 | 云端前接入 OTel；先定义任务/工具/模型指标 | H61 |
 | H64 | 配额、计费、用量 | MISSING | task 内有 token 用量字段 | 事件/详情展示 usage | 无用量记录 API、配额、计费、限流 | 先做 usage_records 与单用户预算；计费后置 | G54/H61 |
-| H65 | 测试覆盖完整性 | PARTIAL | `main` 基线 15 个 Vitest 文件 254 项（本地 253 通过/1 跳过；CI run 50332843450 success）；Stage 3 分支 `tests/extensions.test.ts` 20 项（分支共 16 文件 274 项：本地 273 通过/1 跳过，待验收；最新 Head CI 见验收修复报告） | 主线 CI run 50332843450；Stage 3 分支本地验证与最新 Head Windows CI 见阶段/验收修复报告 | 仍无自动化浏览器 UI E2E、无租户/沙箱/多 Agent 测试、无覆盖率阈值；Stage 3 测试尚未计入 `main` | 按能力域补测试；CI 增加覆盖率与安全场景 | 各阶段 |
+| H65 | 测试覆盖完整性 | PARTIAL | `main` 基线 15 个 Vitest 文件 254 项（本地 253 通过/1 跳过；CI run 50332843450 success）；Stage 3 分支 `tests/extensions.test.ts` 20 项（分支共 16 文件 274 项：本地 273 通过/1 跳过；修复提交 `dfa6477` CI run `50494247047` success；文档提交后最新 Head CI 见 PR/验收修复报告） | 主线 CI run 50332843450；Stage 3 分支本地验证与修复提交 Windows CI run `50494247047` success | 仍无自动化浏览器 UI E2E、无租户/沙箱/多 Agent 测试、无覆盖率阈值；Stage 3 测试尚未计入 `main` | 按能力域补测试；CI 增加覆盖率与安全场景 | 各阶段 |
 | H66 | 正式发布、签名、自动更新 | MISSING | 无 Release；安装包未签名 | 无 | 无签名、图标、自动更新、SBOM、发布流水线 | 发布阶段统一做；默认 draft Release，人工确认 | H59/H60 |
 
 ## 1. 关键结论
