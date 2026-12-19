@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { DEFAULT_SYSTEM_PROMPT } from "./agent.js";
 import type { ModelConfigInfo } from "./contracts.js";
+import type { ToolOrigin } from "./extensions.js";
 import type { RiskLevel } from "./types.js";
 
 /**
@@ -105,6 +106,7 @@ export interface ToolConfigView {
   configured: boolean;
   parameters: Record<string, unknown>;
   source: "builtin" | "configured";
+  origin: ToolOrigin;
   updatedAt?: number;
 }
 

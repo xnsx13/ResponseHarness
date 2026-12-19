@@ -28,6 +28,7 @@ import {
   type ToolConfigInput,
   type ToolConfigRecord,
   type ToolConfigView,
+  type ToolOrigin,
   type WorkflowConfig,
   type WorkflowConfigInput,
   type WorkflowStep
@@ -43,11 +44,21 @@ import type { ModelRegistry } from "./models.js";
 import type { ApiSettings } from "./settings.js";
 import type { Store } from "./store.js";
 
-interface ToolCatalogEntry {
+export interface ToolCatalogEntry {
   name: string;
   description: string;
   riskLevel: RiskLevel;
   parameters: Record<string, unknown>;
+  origin: ToolOrigin;
+}
+
+/** Tool metadata contributed by extension sources (skill/plugin/MCP). */
+export interface ContributedToolDescriptor {
+  name: string;
+  description: string;
+  riskLevel: RiskLevel;
+  parameters: Record<string, unknown>;
+  origin: ToolOrigin;
 }
 
 export interface ResolvedAgent {
@@ -76,6 +87,7 @@ function issue(pathValue: string, message: string): ConfigValidationIssue {
  */
 export class ConfigService {
   private toolCatalogCache: Map<string, ToolCatalogEntry> | null = null;
+  private extensionToolProvider: (() => ContributedToolDescriptor[]) | null = null;
 
   constructor(
     private readonly store: Store,
@@ -139,7 +151,12 @@ export class ConfigService {
     );
   }
 
-  private toolCatalog(): Map<string, ToolCatalogEntry> {
+  /** Stage 3 extensions register a dynamic source of contributed tools. */
+  setExtensionToolProvider(provider: () => ContributedToolDescriptor[]): void {
+    this.extensionToolProvider = provider;
+  }
+
+  private builtinToolCatalog(): Map<string, ToolCatalogEntry> {
     if (this.toolCatalogCache) return this.toolCatalogCache;
     const workspace = path.join(this.settings.workspaceRoot, "__config_catalog__");
     const catalog = new Map<string, ToolCatalogEntry>();
@@ -149,7 +166,8 @@ export class ConfigService {
           name: tool.name,
           description: tool.description,
           riskLevel: tool.riskLevel,
-          parameters: tool.parameters
+          parameters: tool.parameters,
+          origin: "builtin"
         });
       }
     };
@@ -166,6 +184,30 @@ export class ConfigService {
       add(createCommandTool(workspace, this.settings.toolLimits).entries());
     }
     this.toolCatalogCache = catalog;
+    return catalog;
+  }
+
+  /** Built-in catalog used to validate declarative plugin tool aliases. */
+  builtinToolCatalogEntries(): ToolCatalogEntry[] {
+    return [...this.builtinToolCatalog().values()].map((entry) => ({ ...entry }));
+  }
+
+  /** Built-ins plus currently available extension-contributed tools. */
+  private toolCatalog(): Map<string, ToolCatalogEntry> {
+    const catalog = new Map<string, ToolCatalogEntry>();
+    for (const entry of this.builtinToolCatalog().values()) {
+      catalog.set(entry.name, { ...entry });
+    }
+    for (const tool of this.extensionToolProvider?.() ?? []) {
+      if (catalog.has(tool.name)) continue;
+      catalog.set(tool.name, {
+        name: tool.name,
+        description: tool.description,
+        riskLevel: tool.riskLevel,
+        parameters: tool.parameters,
+        origin: tool.origin
+      });
+    }
     return catalog;
   }
 
@@ -193,6 +235,7 @@ export class ConfigService {
         configured: override !== undefined,
         parameters: tool.parameters,
         source: override === undefined ? "builtin" : "configured",
+        origin: tool.origin,
         ...(override === undefined ? {} : { updatedAt: override.updatedAt })
       });
       overrides.delete(tool.name);
@@ -208,6 +251,7 @@ export class ConfigService {
         configured: true,
         parameters: {},
         source: "configured",
+        origin: "builtin",
         updatedAt: override.updatedAt
       });
     }

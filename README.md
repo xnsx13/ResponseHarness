@@ -11,11 +11,13 @@ An independently implemented AI coding harness. V0.2 是**本机可信开发**�
 - [配置与数据目录](docs/CONFIGURATION.md)
 - [常见问题排查](docs/TROUBLESHOOTING.md)
 - [开发者贡献指南](CONTRIBUTING.md) · [架构说明](docs/ARCHITECTURE.md) · [安全策略](SECURITY.md)
-- [依赖许可证汇总](docs/DEPENDENCIES.md) · [Roadmap](docs/ROADMAP.md)
+- [依赖许可证汇总](docs/DEPENDENCIES.md) · [阶段路线图](docs/MASTER_ROADMAP.md) · [项目完成度跟踪器](docs/PROJECT_COMPLETION_TRACKER.md) · [Roadmap（历史）](docs/ROADMAP.md)
 
 ## 功能状态
 
-已实现并经 Windows CI 验证（Phase 1/2/3 与 Stage 1 已合并至 main）：
+已实现并经 Windows CI 验证（Phase 1/2/3、Stage 1 配置中心与 Stage 2 Runtime 已合并至 main；Stage 3 扩展基础在 PR #5 验收中，未合并）：
+
+阶段顺序（正式基线，详见 [MASTER_ROADMAP](docs/MASTER_ROADMAP.md)）：Stage 1 统一配置中心与 Provider 架构（已完成并合并）→ Stage 2 Runtime 执行引擎（已完成并合并）→ Stage 3 扩展基础（PR #5 验收中）→ Stage 4 Plugins 增强 → Stage 5 MCP 增强 → Stage 6 Workflow → Stage 7 Multi-Agent → Stage 8 Memory → Stage 9 Sandbox → Stage 10 DSH-Purge 内置功能套件 → Stage 11 Codex 级 Windows 桌面工作台 → Stage 12 Docker、自托管与部署体系 → Stage 13 稳定性、正式发布与开源生态。Stage 4–13 均未开始，后续阶段严格按编号与验收推进。
 
 - 桌面安装包、免安装版、首次启动、健康检查与静默卸载（GitHub Actions）
 - 统一配置中心：Prompt、Agent、Tool、Workflow、Model 可配置并校验
@@ -23,9 +25,15 @@ An independently implemented AI coding harness. V0.2 是**本机可信开发**�
 - DeepSeek 为默认 Provider，保留任意 OpenAI 兼容接口与内置 Mock
 - 流式任务、事件重放、审批、变更接受/回滚、文件浏览编辑、只读 Git
 - 工作区路径约束、凭据文件屏蔽、命令审批、预算与超时
+- Stage 2 Runtime：统一任务生命周期（创建/启动/暂停/恢复/取消）、检查点与跨重启恢复、Provider 网关超时/取消/错误归一化、工具生命周期与标准结果、Token 用量统计、统一进度/日志事件
+- Stage 3 扩展基础（路线 B）：Skills 内容发现（`.agents/skills`、`.dsh/skills`）、受控声明式 Plugins（新发现默认禁用，明确启用并通过校验后生效）、独立 MCP stdio 客户端；贡献工具进入统一 Tool 配置与审批流程；不包含 Cordis L2/L3，MCP 不是安全沙箱
 
-暂未实现（详见 [Roadmap](docs/ROADMAP.md)）：
+暂未实现（详见 [阶段路线图](docs/MASTER_ROADMAP.md)，Stage 4–13 均未开始）：
 
+- 扩展增强：Plugins 插件系统增强（Stage 4）、MCP 远程/SSE 与资源读取（Stage 5）
+- 工作流执行引擎、Multi-Agent、Memory 与 Sandbox 安全执行环境（Stage 6–9）
+- DSH-Purge 内置功能套件、Codex 级 Windows 工作台、Docker/自托管与正式发布/开源生态（Stage 10–13）
+- Cordis 插件模块与 DSH L2/L3 兼容、插件市场、MCP 安全沙箱（路线 B 明确不支持/不由 MCP 提供）
 - 多用户认证、租户隔离、公共沙箱与资源配额
 - Git 写操作（提交、分支、冲突处理）
 - 结构化测试运行器、项目分析器、补丁式编辑预览
@@ -34,9 +42,9 @@ An independently implemented AI coding harness. V0.2 是**本机可信开发**�
 
 ## V0.2 能力
 
-- **配置中心**：「设置 → 配置中心」统一管理 Prompt（变量/版本/默认）、Agent（模型/Prompt/工具权限/能力）、Tool（启停/风险上调/参数查看）、Workflow（步骤/依赖/校验，仅定义不执行）与模型默认项
+- **配置中心**：「设置 → 配置中心」统一管理 Prompt（变量/版本/默认）、Agent（模型/Prompt/工具权限/能力）、Tool（启停/风险上调/参数查看）、Workflow（步骤/依赖/校验，仅定义不执行）、扩展（Skills/声明式 Plugins/MCP）与模型默认项
 - **模型**：默认 DeepSeek，保留任意 OpenAI 兼容接口（OpenAI、Ollama、vLLM…）与内置 Mock；界面内可增删改多个模型配置、启用/禁用、能力声明、重试与采样参数，测试连接，密钥只存本机（桌面版用系统密钥链加密）
-- **流式任务**：任务在后台异步运行，通过 SSE 推送事件（文本增量、工具状态、审批、文件变更）；断线重连按 `seq` 续传，刷新页面后从事件日志重建
+- **流式任务**：任务在后台异步运行，可创建/启动/暂停/恢复/取消；通过 SSE 推送文本增量、工具状态、审批、文件变更、进度/日志与用量事件；断线重连按 `seq` 续传，刷新页面后从事件日志重建
 - **持久化**：会话、任务元数据、模型配置、配置中心与设置写入 `data/store.json`，任务事件追加到 `data/events/<taskId>.jsonl`；进程重启后历史仍在，未完成的任务会被安全地标记为已取消
 - **写文件审批**：工具策略 `ask`（默认，写文件前询问）/ `allow` / `deny`；审批支持「允许一次 / 始终允许该工具 / 拒绝」，`allow_always` 按工作区记住
 - **变更审查**：每次写入记录前后内容；可「接受」（保留）或「回滚」（恢复原内容或删除新建文件）。文件在任务写入后被改过时拒绝回滚，避免覆盖你的编辑
@@ -92,6 +100,8 @@ mkdir -p workspaces/demo && printf 'export const hello = () => "hello";\n' > wor
 「设置 → 配置中心」提供 Prompt、Agent、Tool、Workflow 的统一入口；「设置 → 模型服务」管理模型与密钥。配置保存在 `data/store.json`，密钥仍在 `data/keys.json`。配置写入只接受本机回环地址。
 
 Workflow 本阶段只保存并校验步骤/依赖，不执行多 Agent 流程。Prompt 支持 `{{workspace}}`、`{{task}}`、`{{model}}`、`{{date}}` 变量。Tool 风险只能上调，不能降低，也不能绕过命令审批。
+
+「扩展」页签提供路线 B 扩展入口（Stage 3，PR #5 验收中）：Skills 从项目/用户 `.agents/skills`、`.dsh/skills` 发现 SKILL.md；Plugins 只解析声明式 `plugin.json`（不加载插件代码 / Cordis / L2/L3），**新发现 Plugin 默认处于 `discovered`（禁用），必须由用户明确启用并通过 manifest、权限与风险底线校验后，才注入 Prompt 或注册工具别名**，禁用/卸载后立即失效并写审计；MCP 使用独立 stdio 客户端，MCP 工具默认 L2 并需审批，但 MCP 不是安全沙箱。扩展配置保存在 `store.json` 的 `extensions` 节，变更（发现/启用/禁用/失败）写入 `data/extensions-audit.jsonl`。
 
 详细说明：[配置中心架构](docs/phase4/CONFIG_CENTER_ARCHITECTURE.md)、[DeepSeek 配置](docs/phase4/DEEPSEEK_SETUP.md)、[Provider 适配器指南](docs/phase4/PROVIDER_ADAPTER_GUIDE.md)。
 
@@ -185,9 +195,19 @@ $r.Changes
 | GET    | `/api/v1/tasks/:id`                     | 任务详情（由事件折叠出的视图）                          |
 | GET    | `/api/v1/tasks/:id/log`                 | 原始事件日志                                            |
 | GET    | `/api/v1/tasks/:id/events?after_seq=`   | SSE 事件流（支持 `Last-Event-ID`）                      |
+| POST   | `/api/v1/tasks/:id/start`               | 启动 queued 任务                                        |
+| POST   | `/api/v1/tasks/:id/pause`               | 请求在下一安全边界暂停任务                              |
+| POST   | `/api/v1/tasks/:id/resume`              | 从检查点恢复 paused 任务                                |
 | POST   | `/api/v1/tasks/:id/cancel`              | 取消任务                                                |
 | POST   | `/api/v1/tasks/:id/approvals`           | 审批 `{ "approvalId", "value" }`                        |
 | POST   | `/api/v1/tasks/:id/changes`             | 变更操作 `{ "changeId", "action": "accept"\|"reject" }` |
+| GET    | `/api/v1/extensions?workspace=`         | 刷新并查看 Skills/Plugins/MCP 扩展快照                  |
+| POST   | `/api/v1/extensions/refresh`            | 手动重新扫描/连接扩展                                   |
+| GET    | `/api/v1/extensions/audit?limit=`       | 扩展配置变更审计                                        |
+| PUT    | `/api/v1/extensions/skills/:name`       | 启停 Skill `{ "enabled": true\|false }`                |
+| PUT    | `/api/v1/extensions/plugins/:id`        | 启停声明式 Plugin                                       |
+| POST   | `/api/v1/extensions/mcp`                | 新增 MCP stdio 服务器                                   |
+| PUT/DELETE | `/api/v1/extensions/mcp/:id`        | 更新/删除 MCP 服务器                                    |
 
 创建任务：
 
@@ -202,7 +222,7 @@ $r.Changes
 }
 ```
 
-`options` 会被服务端预算上限截断。任务状态：`queued → running ↔ waiting_approval → completed | cancelled | timed_out | max_* | failed`。
+`options` 会被服务端预算上限截断，`autoStart: false` 时只创建 `queued` 任务。任务状态：`queued → running ↔ waiting_approval → completed | cancelled | timed_out | max_* | failed`，并支持 `running → pausing → paused → running` 检查点暂停/恢复。
 
 错误统一返回：
 
@@ -210,7 +230,7 @@ $r.Changes
 { "error": { "code": "invalid_request", "message": "…", "requestId": "…" } }
 ```
 
-SSE 事件类型：`task.queued`、`task.started`、`task.state`、`message.delta`、`message.completed`、`tool.created`、`tool.updated`、`approval.requested`、`approval.resolved`、`file.changed`、`change.updated`、`task.finished`。每个事件带单调递增的 `seq`，事件日志是任务状态的唯一事实来源。
+SSE 事件类型：`task.created`、`task.queued`、`task.started`、`task.state`、`task.paused`、`task.resumed`、`task.progress`、`task.log`、`task.checkpoint`、`usage.updated`、`message.delta`、`message.completed`、`tool.created`、`tool.updated`、`approval.requested`、`approval.resolved`、`file.changed`、`change.updated`、`task.finished`。每个事件带单调递增的 `seq`，事件日志是任务状态的唯一事实来源。
 
 ## 工作台
 

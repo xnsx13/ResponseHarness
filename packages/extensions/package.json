@@ -1,0 +1,16 @@
+{
+  "name": "@response-harness/extensions",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    }
+  },
+  "dependencies": {
+    "@response-harness/core": "workspace:*",
+    "@response-harness/tools": "workspace:*"
+  }
+}

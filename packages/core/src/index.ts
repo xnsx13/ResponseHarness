@@ -3,6 +3,7 @@ export * from "./budget.js";
 export * from "./config.js";
 export * from "./contracts.js";
 export * from "./errors.js";
+export * from "./extensions.js";
 export * from "./redact.js";
 export * from "./runtime.js";
 export * from "./task-view.js";

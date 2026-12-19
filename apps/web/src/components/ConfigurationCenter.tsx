@@ -2,6 +2,9 @@ import { useEffect, useState } from "react";
 import type {
   AgentConfig,
   ConfigSnapshot,
+  ExtensionSnapshot,
+  McpServerView,
+  PluginStatus,
   PromptConfig,
   RiskLevel,
   ToolConfigView,
@@ -13,7 +16,7 @@ import { describeError } from "../state/store";
 import { toast } from "../lib/toast";
 import { Icon } from "./Icons";
 
-type Tab = "prompts" | "agents" | "tools" | "workflows";
+type Tab = "prompts" | "agents" | "tools" | "workflows" | "extensions";
 
 interface PromptForm {
   name: string;
@@ -75,7 +78,8 @@ const TABS: Array<{ id: Tab; label: string }> = [
   { id: "prompts", label: "Prompt" },
   { id: "agents", label: "Agent" },
   { id: "tools", label: "Tool" },
-  { id: "workflows", label: "Workflow" }
+  { id: "workflows", label: "Workflow" },
+  { id: "extensions", label: "扩展" }
 ];
 
 function toPromptForm(prompt: PromptConfig): PromptForm {
@@ -106,7 +110,7 @@ function toAgentForm(agent: AgentConfig): AgentForm {
  * Stage 1 configuration management. It only edits configuration; it does not
  * implement the future skill/plugin/MCP ecosystem or a multi-agent executor.
  */
-export function ConfigurationCenter() {
+export function ConfigurationCenter({ workspaceId }: { workspaceId?: string }) {
   const [snapshot, setSnapshot] = useState<ConfigSnapshot | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>("prompts");
@@ -143,8 +147,9 @@ export function ConfigurationCenter() {
         </button>
       </div>
       <p className="settings-note">
-        统一管理 Prompt、Agent、Tool 与 Workflow。配置保存在本机；API Key 仍由独立密钥存储保存，
-        不会出现在任何配置响应中。Workflow 本阶段只定义和校验，不执行多 Agent 流程。
+        统一管理 Prompt、Agent、Tool、Workflow 与受控扩展。配置保存在本机；API Key
+        仍由独立密钥存储保存， 不会出现在任何配置响应中。Workflow 本阶段只定义和校验，不执行多 Agent
+        流程。
       </p>
 
       <div className="config-summary">
@@ -182,8 +187,10 @@ export function ConfigurationCenter() {
         <AgentSection snapshot={snapshot} refresh={refresh} />
       ) : tab === "tools" ? (
         <ToolSection snapshot={snapshot} refresh={refresh} />
-      ) : (
+      ) : tab === "workflows" ? (
         <WorkflowSection snapshot={snapshot} refresh={refresh} />
+      ) : (
+        <ExtensionSection workspaceId={workspaceId} />
       )}
     </section>
   );
@@ -823,6 +830,433 @@ function WorkflowSection({
           </div>
         </form>
       ) : null}
+    </div>
+  );
+}
+
+interface McpForm {
+  id: string;
+  name: string;
+  command: string;
+  args: string;
+  enabled: boolean;
+  timeoutMs: string;
+}
+
+const EMPTY_MCP: McpForm = {
+  id: "",
+  name: "",
+  command: "",
+  args: "[]",
+  enabled: true,
+  timeoutMs: "30000"
+};
+
+const MCP_STATUS_LABELS: Record<McpServerView["status"], string> = {
+  connected: "已连接",
+  error: "连接错误",
+  disabled: "已禁用",
+  stopped: "未连接"
+};
+
+const PLUGIN_STATUS_LABELS: Record<PluginStatus, string> = {
+  discovered: "已发现（未启用）",
+  enabled: "已启用",
+  disabled: "已禁用",
+  invalid: "校验失败"
+};
+
+function ExtensionSection({ workspaceId }: { workspaceId?: string }) {
+  const [snapshot, setSnapshot] = useState<ExtensionSnapshot | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [form, setForm] = useState<McpForm>(EMPTY_MCP);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  const load = async (forceRefresh: boolean): Promise<void> => {
+    setBusy("refresh");
+    try {
+      const next = forceRefresh
+        ? await api.refreshExtensions(workspaceId)
+        : await api.extensions(workspaceId);
+      setSnapshot(next);
+      setError(null);
+    } catch (loadError) {
+      setError(describeError(loadError));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  useEffect(() => {
+    void load(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [workspaceId]);
+
+  const toggleSkill = async (name: string, enabled: boolean): Promise<void> => {
+    setBusy(`skill:${name}`);
+    try {
+      setSnapshot(await api.setSkillEnabled(name, enabled, workspaceId));
+      toast(`Skill ${name} 已${enabled ? "启用" : "禁用"}`);
+    } catch (toggleError) {
+      toast(`更新 Skill 失败：${describeError(toggleError)}`);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const togglePlugin = async (id: string, enabled: boolean): Promise<void> => {
+    setBusy(`plugin:${id}`);
+    try {
+      setSnapshot(await api.setPluginEnabled(id, enabled, workspaceId));
+      toast(`Plugin ${id} 已${enabled ? "启用" : "禁用"}`);
+    } catch (toggleError) {
+      toast(`更新 Plugin 失败：${describeError(toggleError)}`);
+      await load(false);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const toggleServer = async (server: McpServerView, enabled: boolean): Promise<void> => {
+    setBusy(`mcp:${server.id}`);
+    try {
+      setSnapshot(
+        await api.updateMcpServer(server.id, {
+          name: server.name,
+          command: server.command,
+          args: server.args,
+          enabled,
+          timeoutMs: server.timeoutMs
+        })
+      );
+      toast(`MCP 服务 ${server.id} 已${enabled ? "启用" : "禁用"}`);
+    } catch (toggleError) {
+      toast(`更新 MCP 服务失败：${describeError(toggleError)}`);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const removeServer = async (server: McpServerView): Promise<void> => {
+    if (!window.confirm(`删除 MCP 服务「${server.id}」？`)) return;
+    setBusy(`mcp:${server.id}`);
+    try {
+      setSnapshot(await api.deleteMcpServer(server.id));
+      toast("MCP 服务已删除");
+    } catch (removeError) {
+      toast(`删除 MCP 服务失败：${describeError(removeError)}`);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const addServer = async () => {
+    if (!form.name.trim() || !form.command.trim()) {
+      setFormError("名称和命令不能为空。");
+      return;
+    }
+    let args: string[];
+    try {
+      const parsed = JSON.parse(form.args.trim() === "" ? "[]" : form.args);
+      if (!Array.isArray(parsed) || parsed.some((item) => typeof item !== "string")) {
+        throw new Error("args must be an array of strings");
+      }
+      args = parsed as string[];
+    } catch {
+      setFormError('参数必须是 JSON 字符串数组，例如 ["server.js"]。');
+      return;
+    }
+    const timeoutMs = Number(form.timeoutMs);
+    if (!Number.isInteger(timeoutMs) || timeoutMs < 100 || timeoutMs > 120000) {
+      setFormError("超时必须是 100 到 120000 之间的整数（毫秒）。");
+      return;
+    }
+    setSaving(true);
+    try {
+      const next = await api.createMcpServer({
+        ...(form.id.trim() === "" ? {} : { id: form.id.trim() }),
+        name: form.name.trim(),
+        command: form.command.trim(),
+        args,
+        enabled: form.enabled,
+        timeoutMs
+      });
+      setSnapshot(next);
+      setForm(EMPTY_MCP);
+      setFormError(null);
+      toast("MCP 服务已添加");
+    } catch (saveError) {
+      setFormError(describeError(saveError));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  if (!snapshot) {
+    return (
+      <div className="config-section">
+        <h3>扩展</h3>
+        {error ? <p className="form-error">{error}</p> : <p className="settings-note">加载中…</p>}
+      </div>
+    );
+  }
+
+  return (
+    <div className="config-section">
+      <div className="settings-card-head">
+        <h3>扩展（Skills / Plugins / MCP）</h3>
+        <button
+          type="button"
+          className="button"
+          disabled={busy === "refresh"}
+          onClick={() => void load(true)}
+        >
+          <Icon name="refresh" />
+          重新扫描
+        </button>
+      </div>
+      <p className="settings-note">
+        路线 B 受控扩展：Skills 从项目与用户目录读取 SKILL.md；Plugins 只解析声明式
+        plugin.json，不加载 Cordis 插件模块，不提供 L2/L3；MCP 通过独立 stdio 客户端接入，工具默认
+        L2 并走现有审批策略。当前工作区：{workspaceId || "未选择"}。
+      </p>
+      <div className="config-summary">
+        <span className="chip">Skill {snapshot.counts.skills}</span>
+        <span className="chip">Plugin {snapshot.counts.plugins}</span>
+        <span className="chip">MCP {snapshot.counts.mcpServers}</span>
+        <span className="chip">MCP 工具 {snapshot.counts.mcpTools}</span>
+      </div>
+      {error ? <p className="form-error">{error}</p> : null}
+
+      {snapshot.issues.length > 0 ? (
+        <div className="banner banner-error" role="alert">
+          <Icon name="alert" />
+          <span>
+            发现 {snapshot.issues.length} 个扩展问题：
+            {snapshot.issues
+              .slice(0, 3)
+              .map((issue) => `${issue.location ?? issue.kind}: ${issue.message}`)
+              .join("；")}
+          </span>
+        </div>
+      ) : null}
+
+      <h4>Skills</h4>
+      {snapshot.skills.length === 0 ? (
+        <p className="settings-note">
+          未发现技能。可在工作区 .agents/skills/&lt;name&gt;/SKILL.md 或 .dsh/skills 放置技能。
+        </p>
+      ) : (
+        <ul className="config-list">
+          {snapshot.skills.map((skill) => (
+            <li key={skill.name} className="config-item">
+              <div>
+                <strong>{skill.name}</strong> <span className="chip">{skill.source}</span>
+                {skill.version ? <span className="chip">v{skill.version}</span> : null}
+                {skill.conflicts.length > 0 ? (
+                  <span className="chip">冲突 {skill.conflicts.length}</span>
+                ) : null}
+                <div className="model-meta">{skill.description}</div>
+                <div className="model-meta">
+                  {skill.location} · {skill.bytes} bytes
+                  {skill.conflicts.length > 0
+                    ? ` · 被覆盖：${skill.conflicts
+                        .map((item) => `${item.source} ${item.location}`)
+                        .join("；")}`
+                    : ""}
+                </div>
+              </div>
+              <div className="config-inline">
+                <label className="checkbox">
+                  <input
+                    type="checkbox"
+                    checked={skill.enabled}
+                    disabled={busy === `skill:${skill.name}`}
+                    onChange={(event) => void toggleSkill(skill.name, event.target.checked)}
+                  />
+                  <span>启用</span>
+                </label>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      <h4>Plugins（声明式）</h4>
+      <p className="settings-note">
+        新发现的 Plugin 默认禁用，仅在明确启用并通过清单、权限与工具风险校验后生效。
+      </p>
+      {snapshot.plugins.length === 0 ? (
+        <p className="settings-note">
+          未发现声明式插件。目录约定：.agents/plugins/&lt;id&gt;/plugin.json。
+        </p>
+      ) : (
+        <ul className="config-list">
+          {snapshot.plugins.map((plugin) => (
+            <li key={`${plugin.status}:${plugin.id}:${plugin.location}`} className="config-item">
+              <div>
+                <strong>{plugin.name}</strong> <span className="chip">{plugin.id}</span>
+                <span className="chip">{PLUGIN_STATUS_LABELS[plugin.status]}</span>
+                {plugin.version ? <span className="chip">v{plugin.version}</span> : null}
+                <span className="chip">{plugin.source}</span>
+                <div className="model-meta">{plugin.description || "无描述"}</div>
+                <div className="model-meta">
+                  {plugin.location}
+                  {plugin.status === "invalid"
+                    ? ""
+                    : ` · 权限：${plugin.permissions.join(", ") || "无"} · 提示 ${
+                        plugin.prompts.length
+                      } · 工具 ${
+                        plugin.tools
+                          .map((tool) => `${tool.name}→${tool.extends}(${tool.riskLevel})`)
+                          .join(", ") || "无"
+                      }`}
+                </div>
+                {plugin.issues.length > 0 ? (
+                  <div className="form-error">{plugin.issues.join("；")}</div>
+                ) : null}
+              </div>
+              <div className="config-inline">
+                <label className="checkbox">
+                  <input
+                    type="checkbox"
+                    checked={plugin.enabled}
+                    disabled={plugin.status === "invalid" || busy === `plugin:${plugin.id}`}
+                    onChange={(event) => void togglePlugin(plugin.id, event.target.checked)}
+                  />
+                  <span>启用</span>
+                </label>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      <h4>MCP 服务</h4>
+      {snapshot.mcpServers.length === 0 ? (
+        <p className="settings-note">尚未配置 MCP 服务。可添加本地 stdio MCP server。</p>
+      ) : (
+        <ul className="config-list">
+          {snapshot.mcpServers.map((server) => (
+            <li key={server.id} className="config-item">
+              <div>
+                <strong>{server.name}</strong> <span className="chip">{server.id}</span>
+                <span className="chip">{MCP_STATUS_LABELS[server.status]}</span>
+                {server.serverInfo ? (
+                  <span className="chip">
+                    {server.serverInfo.name} {server.serverInfo.version}
+                  </span>
+                ) : null}
+                <div className="model-meta">
+                  {server.command} {server.args.join(" ")} · 超时 {server.timeoutMs} ms
+                </div>
+                {server.error ? <div className="form-error">{server.error}</div> : null}
+                <div className="model-meta">
+                  工具：
+                  {server.tools.length > 0
+                    ? server.tools.map((tool) => `${tool.name} [${tool.riskLevel}]`).join(", ")
+                    : "无"}
+                </div>
+                <div className="model-meta">
+                  资源：
+                  {server.resources.length > 0
+                    ? server.resources
+                        .map((resource) => `${resource.name} (${resource.uri})`)
+                        .join(", ")
+                    : "无"}
+                </div>
+              </div>
+              <div className="config-inline">
+                <label className="checkbox">
+                  <input
+                    type="checkbox"
+                    checked={server.enabled}
+                    disabled={busy === `mcp:${server.id}`}
+                    onChange={(event) => void toggleServer(server, event.target.checked)}
+                  />
+                  <span>启用</span>
+                </label>
+                <button
+                  type="button"
+                  className="button button-danger"
+                  disabled={busy === `mcp:${server.id}`}
+                  onClick={() => void removeServer(server)}
+                >
+                  删除
+                </button>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      <h4>添加 MCP 服务</h4>
+      <div className="config-form">
+        <div className="field-row">
+          <label className="field">
+            <span>ID（可选，小写字母/数字/_/-）</span>
+            <input
+              value={form.id}
+              onChange={(event) => setForm({ ...form, id: event.target.value })}
+              placeholder="留空自动生成"
+            />
+          </label>
+          <label className="field">
+            <span>名称</span>
+            <input
+              value={form.name}
+              onChange={(event) => setForm({ ...form, name: event.target.value })}
+              placeholder="Local MCP"
+            />
+          </label>
+        </div>
+        <label className="field">
+          <span>命令（不经过 Shell）</span>
+          <input
+            value={form.command}
+            onChange={(event) => setForm({ ...form, command: event.target.value })}
+            placeholder="node"
+          />
+        </label>
+        <label className="field">
+          <span>参数（JSON 字符串数组）</span>
+          <input
+            value={form.args}
+            onChange={(event) => setForm({ ...form, args: event.target.value })}
+            placeholder='["path/to/server.js"]'
+          />
+        </label>
+        <div className="field-row">
+          <label className="field">
+            <span>工具超时（毫秒）</span>
+            <input
+              value={form.timeoutMs}
+              onChange={(event) => setForm({ ...form, timeoutMs: event.target.value })}
+            />
+          </label>
+          <label className="checkbox">
+            <input
+              type="checkbox"
+              checked={form.enabled}
+              onChange={(event) => setForm({ ...form, enabled: event.target.checked })}
+            />
+            <span>启用</span>
+          </label>
+        </div>
+        {formError ? <p className="form-error">{formError}</p> : null}
+        <div className="form-actions">
+          <button
+            type="button"
+            className="button button-primary"
+            disabled={saving}
+            onClick={() => void addServer()}
+          >
+            {saving ? "保存中…" : "添加 MCP 服务"}
+          </button>
+        </div>
+      </div>
     </div>
   );
 }

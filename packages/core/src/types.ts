@@ -1,4 +1,5 @@
 import type { ErrorCode } from "./errors.js";
+import type { ToolOrigin } from "./extensions.js";
 
 export type ChatRole = "system" | "user" | "assistant" | "tool";
 
@@ -97,6 +98,8 @@ export interface ToolExecutionResult {
 
 export interface RegisteredTool {
   readonly name: string;
+  /** Where this tool came from; omitted means builtin. */
+  readonly origin?: ToolOrigin;
   readonly description: string;
   /** JSON Schema for the tool arguments, sent to the model. */
   readonly parameters: Record<string, unknown>;
