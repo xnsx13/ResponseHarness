@@ -3,9 +3,10 @@
 - 阶段：Stage 3 扩展基础（路线 B：Skills 内容 + 受控声明式扩展 + 独立 MCP）
 - 分支：`feature/stage3-extensions`
 - 基线：`main` 的 `b24ea75987fc61b6a744506b4d29817eac5afe9f`（PR #4 / Stage 2 Runtime 合并后）
-- 实现提交：待提交后回填
-- PR：待创建后回填
-- 状态：**分支实现与本地验证完成；等待 Windows CI、PR 审查与负责人验收（未合并）**
+- 实现提交：`d015178df06b0ad156a8fd6fd1d2f5e31143af2f`（`feat: add Stage 3 skills, declarative plugins and MCP extensions`）
+- PR：#5（https://github.com/xnsx13/ResponseHarness/pull/5，OPEN）
+- Windows CI（实现提交）：run `50478616661`（`workflow_dispatch`，Head `d015178df06b0ad156a8fd6fd1d2f5e31143af2f`，https://github.com/xnsx13/ResponseHarness/actions/runs/50478616661），**success**
+- 状态：**分支实现、本地验证与实现提交 Windows CI 均通过；等待 PR 文档提交 CI 与负责人审查、验收（未合并）**
 
 ## 1. 范围与结果
 
@@ -29,7 +30,7 @@
 | 审计 | 完成 | `data/extensions-audit.jsonl` 持久化与 `/api/v1/extensions/audit` |
 | Stage 2 合并后文档同步 | 完成 | `README.md`、`docs/MASTER_REQUIREMENTS_MATRIX.md` 0.2/0.3 与 C19/C27/H62/H65 证据同步 |
 | 完整测试与安全回归 | 完成（本地） | 16 个测试文件，265 项：264 通过、1 跳过；原有 15 文件 254 项全部通过 |
-| Windows CI / PR / 负责人验收 | 待进行 | 推送分支后创建 PR 并触发 `workflow_dispatch` |
+| Windows CI / PR / 负责人验收 | PR 与实现提交 CI 完成；验收待进行 | PR #5 已创建（OPEN）；实现提交 Windows CI run 50478616661 **success**；未合并，等待负责人审查与验收 |
 
 ## 2. 主要变更文件
 
@@ -90,9 +91,12 @@
 
 ## 6. Windows CI 与 PR
 
-- 实现提交：待提交后回填
-- 实现提交 Windows CI：待触发后回填
-- PR：待创建后回填（不自行合并，等待负责人验收）
+- 实现提交：`d015178df06b0ad156a8fd6fd1d2f5e31143af2f`
+- PR：#5 https://github.com/xnsx13/ResponseHarness/pull/5 （OPEN / MERGEABLE；未合并，等待负责人验收）
+- 实现提交 Windows CI：run `50478616661`（`workflow_dispatch`，Head `d015178df06b0ad156a8fd6fd1d2f5e31143af2f`，https://github.com/xnsx13/ResponseHarness/actions/runs/50478616661）：**success**
+  - Check runtime and lockfile、Install dependencies（`--frozen-lockfile`）、Test、Typecheck、Format check、Build web assets、Build Windows installers、Verify installer artifacts、Install/start/verify/uninstall、Upload Windows artifacts 全部通过；
+  - 同一 Head 的 check-run `Windows 22 / test and package` 为 success。
+- 文档提交后的最终 Head CI 以 PR #5 最新 checks/运行记录为准。
 
 ## 7. 已知限制与风险
 
@@ -107,7 +111,6 @@
 
 ## 8. 下一步
 
-1. 推送 `feature/stage3-extensions` 并创建 PR，触发 Windows `workflow_dispatch` CI；
-2. 回填本报告 CI 证据与实现提交；
-3. 等待负责人审查与验收；验收通过并合并后，再同步矩阵计数（E 系列）与最终状态；
-4. 未获批准前不启动下一阶段，不创建 Tag/Release，不 force push 或重写历史。
+1. 等待 PR #5 文档提交 CI 与负责人审查、验收；
+2. 验收通过并合并后，再同步矩阵计数（E 系列）与最终状态；
+3. 未获批准前不启动下一阶段，不创建 Tag/Release，不 force push 或重写历史。

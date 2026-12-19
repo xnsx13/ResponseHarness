@@ -69,7 +69,7 @@ Stage 1 已通过 PR #2 合并进 `main`：
 
 ### 0.3 Stage 3 扩展基础（分支实现，待验收合并，不计入计数）
 
-分支 `feature/stage3-extensions` 已实现路线 B 扩展基础，待负责人验收合并后重算矩阵计数：
+分支 `feature/stage3-extensions`（PR #5，实现提交 `d015178`，Windows CI run `50478616661` success）已实现路线 B 扩展基础，待负责人验收合并后重算矩阵计数：
 
 | 对应 ID | 分支实现证据 | 验收后预期 |
 | --- | --- | --- |

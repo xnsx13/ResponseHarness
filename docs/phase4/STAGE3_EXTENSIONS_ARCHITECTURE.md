@@ -1,6 +1,6 @@
 # Stage 3 扩展基础架构：Skills / Plugins / MCP（路线 B）
 
-- 状态：分支实现（`feature/stage3-extensions`），PR 待审查与验收（未合并）
+- 状态：分支实现（`feature/stage3-extensions`），PR #5 待审查与验收（未合并）
 - 基线：`main` 的 `b24ea75987fc61b6a744506b4d29817eac5afe9f`（PR #4 / Stage 2 Runtime 合并后）
 - 兼容边界：[ADR-0001](../adr/ADR-0001-dsh-compatibility-route-b.md) 路线 B
 - 范围：Skills 内容发现与调用、声明式 Plugin manifest、独立 MCP stdio Client Manager、扩展工具接入统一 Tool/配置/审批体系
