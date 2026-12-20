@@ -40,7 +40,16 @@ export interface SkillDescriptor {
   conflicts: SkillLocation[];
 }
 
-export type PluginPermission = "prompt:append" | "tool:alias";
+export type PluginPermission =
+  "prompt:append" | "tool:alias" | "command:provide" | "resource:provide";
+
+export type PluginCompatibilityPlatform = "win32" | "darwin" | "linux";
+
+export interface PluginCompatibility {
+  minAppVersion?: string;
+  maxAppVersion?: string;
+  platforms?: PluginCompatibilityPlatform[];
+}
 
 /** Discovery is separate from activation: only an explicit enable activates a plugin. */
 export type PluginStatus = "discovered" | "enabled" | "disabled" | "invalid";
@@ -57,9 +66,57 @@ export interface PluginToolContribution {
   riskLevel: RiskLevel;
 }
 
+export interface PluginCommandContribution {
+  name: string;
+  title: string;
+  description: string;
+  template: string;
+}
+
+export interface PluginResourceContribution {
+  id: string;
+  title: string;
+  description: string;
+  content: string;
+}
+
+export type PluginConfigType = "string" | "number" | "boolean" | "string-list";
+
+export type PluginConfigValue = string | number | boolean | string[];
+
+export interface PluginConfigField {
+  key: string;
+  type: PluginConfigType;
+  title?: string;
+  description?: string;
+  required?: boolean;
+  default?: PluginConfigValue;
+  options?: string[];
+  min?: number;
+  max?: number;
+  maxLength?: number;
+  pattern?: string;
+}
+
+export interface PluginPreviousVersion {
+  version: string;
+  manifest: Record<string, unknown>;
+  config: Record<string, PluginConfigValue>;
+  archivedAt: number;
+}
+
+export interface PluginStateRecord {
+  installedVersion?: string;
+  lastOperation?: string;
+  updatedAt: number;
+  previous?: PluginPreviousVersion;
+  uninstalledAt?: number;
+}
+
 export interface PluginView {
   id: string;
   name: string;
+  schemaVersion: number;
   version: string;
   description: string;
   source: PluginSource;
@@ -67,10 +124,24 @@ export interface PluginView {
   /** True only when the plugin manifest is valid and explicitly enabled. */
   status: PluginStatus;
   enabled: boolean;
+  compatibility: PluginCompatibility | null;
   permissions: PluginPermission[];
   prompts: PluginPromptContribution[];
   tools: PluginToolContribution[];
+  commands: PluginCommandContribution[];
+  resources: PluginResourceContribution[];
+  configSchema: PluginConfigField[];
+  configValues: Record<string, PluginConfigValue>;
+  conflicts: string[];
   issues: string[];
+  previousVersion: string | null;
+  lastOperation: string | null;
+}
+
+export interface PluginDetail {
+  plugin: PluginView | null;
+  manifest: unknown | null;
+  audit: ExtensionAuditEntry[];
 }
 
 export interface McpServerConfig {
@@ -145,15 +216,28 @@ export interface ExtensionSettings {
    * missing entry means disabled. Discovery never writes an enable flag.
    */
   plugins: Record<string, boolean>;
+  /** Per-plugin declarative configuration values validated against the manifest. */
+  pluginConfigs: Record<string, Record<string, PluginConfigValue>>;
+  /** Per-plugin lifecycle metadata (installed version, previous version, last operation). */
+  pluginStates: Record<string, PluginStateRecord>;
   mcpServers: McpServerConfig[];
 }
 
 export function emptyExtensionSettings(): ExtensionSettings {
-  return { skills: {}, plugins: {}, mcpServers: [] };
+  return {
+    skills: {},
+    plugins: {},
+    pluginConfigs: {},
+    pluginStates: {},
+    mcpServers: []
+  };
 }
 
 const mcpIdPattern = /^[a-z0-9][a-z0-9_-]{0,31}$/;
 const toolNamePattern = /^[a-z][a-z0-9_-]{1,63}$/;
+const pluginIdPattern = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+const pluginConfigKeyPattern = /^[a-zA-Z][a-zA-Z0-9._-]{0,63}$/;
+const semverPattern = /^\d+\.\d+\.\d+$/;
 const controlCharsPattern = /[\0\r\n]/;
 
 export const mcpServerInputSchema = z
@@ -205,20 +289,60 @@ export const extensionRefreshSchema = z
   })
   .strict();
 
+export const pluginManifestPayloadSchema = z
+  .object({
+    manifest: z.record(z.unknown())
+  })
+  .strict();
+
+export const pluginConfigUpdateSchema = z
+  .object({
+    values: z.record(z.unknown())
+  })
+  .strict();
+
+export const pluginCompatibilitySchema = z
+  .object({
+    minAppVersion: z.string().regex(semverPattern, "minAppVersion must be x.y.z.").optional(),
+    maxAppVersion: z.string().regex(semverPattern, "maxAppVersion must be x.y.z.").optional(),
+    platforms: z
+      .array(z.enum(["win32", "darwin", "linux"]))
+      .min(1)
+      .max(3)
+      .optional()
+  })
+  .strict();
+
+export const pluginConfigFieldSchema = z
+  .object({
+    key: z.string().regex(pluginConfigKeyPattern, "Config key is invalid."),
+    type: z.enum(["string", "number", "boolean", "string-list"]),
+    title: z.string().trim().min(1).max(120).optional(),
+    description: z.string().trim().max(300).optional(),
+    required: z.boolean().optional(),
+    default: z
+      .union([z.string().max(4000), z.number(), z.boolean(), z.array(z.string().max(200)).max(50)])
+      .optional(),
+    options: z.array(z.string().max(200)).max(50).optional(),
+    min: z.number().optional(),
+    max: z.number().optional(),
+    maxLength: z.number().int().min(1).max(4000).optional(),
+    pattern: z.string().min(1).max(200).optional()
+  })
+  .strict();
+
 export const pluginManifestSchema = z
   .object({
     schemaVersion: z.literal(1),
     id: z
       .string()
-      .regex(
-        /^[a-z0-9][a-z0-9._-]{0,63}$/,
-        "Plugin id must be lowercase letters, digits, '.', '_' or '-'."
-      ),
+      .regex(pluginIdPattern, "Plugin id must be lowercase letters, digits, '.', '_' or '-'."),
     name: z.string().trim().min(1).max(100),
     version: z.string().regex(/^[0-9A-Za-z][0-9A-Za-z.+_-]{0,31}$/, "Plugin version is invalid."),
     description: z.string().trim().max(500).optional(),
+    compatibility: pluginCompatibilitySchema.optional(),
     permissions: z
-      .array(z.enum(["prompt:append", "tool:alias"]))
+      .array(z.enum(["prompt:append", "tool:alias", "command:provide", "resource:provide"]))
       .max(10)
       .optional(),
     prompts: z
@@ -251,7 +375,39 @@ export const pluginManifestSchema = z
           .strict()
       )
       .max(10)
-      .optional()
+      .optional(),
+    commands: z
+      .array(
+        z
+          .object({
+            name: z
+              .string()
+              .regex(
+                toolNamePattern,
+                "Command name must use lowercase letters, digits, '_' or '-'."
+              ),
+            title: z.string().trim().min(1).max(120).optional(),
+            description: z.string().trim().max(300).optional(),
+            template: z.string().trim().min(1).max(4000)
+          })
+          .strict()
+      )
+      .max(20)
+      .optional(),
+    resources: z
+      .array(
+        z
+          .object({
+            id: z.string().regex(pluginConfigKeyPattern, "Resource id is invalid."),
+            title: z.string().trim().min(1).max(120),
+            description: z.string().trim().max(300).optional(),
+            content: z.string().min(1).max(8000)
+          })
+          .strict()
+      )
+      .max(20)
+      .optional(),
+    config: z.array(pluginConfigFieldSchema).max(32).optional()
   })
   .strict();
 
@@ -264,6 +420,81 @@ function normalizeBooleanRecord(raw: unknown): Record<string, boolean> {
     if (typeof key === "string" && key.length > 0 && typeof value === "boolean") {
       result[key] = value;
     }
+  }
+  return result;
+}
+
+function normalizeConfigValue(raw: unknown): PluginConfigValue | null {
+  if (typeof raw === "string") return raw.length <= 4000 ? raw : null;
+  if (typeof raw === "number" && Number.isFinite(raw)) return raw;
+  if (typeof raw === "boolean") return raw;
+  if (
+    Array.isArray(raw) &&
+    raw.length <= 50 &&
+    raw.every((item) => typeof item === "string" && item.length <= 200)
+  ) {
+    return [...(raw as string[])];
+  }
+  return null;
+}
+
+function normalizePluginConfigs(raw: unknown): Record<string, Record<string, PluginConfigValue>> {
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const result: Record<string, Record<string, PluginConfigValue>> = {};
+  for (const [pluginId, rawValues] of Object.entries(raw as Record<string, unknown>)) {
+    if (!pluginIdPattern.test(pluginId)) continue;
+    if (rawValues === null || typeof rawValues !== "object" || Array.isArray(rawValues)) {
+      continue;
+    }
+    const values: Record<string, PluginConfigValue> = {};
+    for (const [key, rawValue] of Object.entries(rawValues as Record<string, unknown>)) {
+      if (!pluginConfigKeyPattern.test(key)) continue;
+      const normalized = normalizeConfigValue(rawValue);
+      if (normalized !== null) values[key] = normalized;
+    }
+    if (Object.keys(values).length > 0) result[pluginId] = values;
+  }
+  return result;
+}
+
+function normalizePluginStates(raw: unknown): Record<string, PluginStateRecord> {
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const result: Record<string, PluginStateRecord> = {};
+  for (const [pluginId, rawState] of Object.entries(raw as Record<string, unknown>)) {
+    if (!pluginIdPattern.test(pluginId)) continue;
+    if (rawState === null || typeof rawState !== "object" || Array.isArray(rawState)) continue;
+    const state = rawState as Record<string, unknown>;
+    const record: PluginStateRecord = {
+      updatedAt: typeof state.updatedAt === "number" ? state.updatedAt : 0
+    };
+    if (typeof state.installedVersion === "string")
+      record.installedVersion = state.installedVersion;
+    if (typeof state.lastOperation === "string") record.lastOperation = state.lastOperation;
+    if (typeof state.uninstalledAt === "number") record.uninstalledAt = state.uninstalledAt;
+    if (
+      state.previous !== null &&
+      typeof state.previous === "object" &&
+      !Array.isArray(state.previous)
+    ) {
+      const previous = state.previous as Record<string, unknown>;
+      const manifest = previous.manifest;
+      if (
+        typeof previous.version === "string" &&
+        manifest !== null &&
+        typeof manifest === "object" &&
+        !Array.isArray(manifest)
+      ) {
+        const configValues =
+          normalizePluginConfigs({ [pluginId]: previous.config ?? {} })[pluginId] ?? {};
+        record.previous = {
+          version: previous.version,
+          manifest: manifest as Record<string, unknown>,
+          config: configValues,
+          archivedAt: typeof previous.archivedAt === "number" ? previous.archivedAt : 0
+        };
+      }
+    }
+    result[pluginId] = record;
   }
   return result;
 }
@@ -303,6 +534,8 @@ export function normalizeExtensionSettings(raw: unknown): ExtensionSettings {
   return {
     skills: normalizeBooleanRecord(candidate.skills),
     plugins: normalizeBooleanRecord(candidate.plugins),
+    pluginConfigs: normalizePluginConfigs(candidate.pluginConfigs),
+    pluginStates: normalizePluginStates(candidate.pluginStates),
     mcpServers: servers
   };
 }
