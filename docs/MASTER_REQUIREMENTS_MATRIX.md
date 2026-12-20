@@ -2,13 +2,13 @@
 
 - 项目：Response Harness
 - 审计基线：`f2ba08b9b6d70b076812b063fc4e3bbf2c708878`（`main`）
-- 当前同步基线：`b24ea75987fc61b6a744506b4d29817eac5afe9f`（`main`，2026-12-19，PR #4 / Stage 2 Runtime 合并后）；Stage 3 分支 PR #5 按验收修复提交实现/测试证据同步，未合并部分不计 DONE
+- 当前同步基线：`b5ff542d1c96ddd05046e34815cd5c09b3d81fbb`（`main`，2026-12-19，PR #5 / Stage 3 扩展基础合并后）；Stage 4 分支 PR #6 按实现/测试证据同步，未合并部分不计 DONE
 - 审计分支：`audit/master-alignment`
-- 日期：2026-12-13（Stage 1 合并后同步：2026-12-14；Stage 2 Runtime 合并后同步：2026-12-19；Stage 3 验收修复同步：2026-12-19）
-- 阶段编号：严格采用 `docs/MASTER_ROADMAP.md` 正式 13 阶段顺序；Stage 1 统一配置中心与 Provider 架构、Stage 2 Runtime 已完成并合并；Stage 3 扩展基础 PR #5 验收中（未合并）；Stage 4–13 未开始。
+- 日期：2026-12-13（Stage 1 合并后同步：2026-12-14；Stage 2 Runtime 合并后同步：2026-12-19；Stage 3 合并与 Stage 4 分支同步：2026-12-20）
+- 阶段编号：严格采用 `docs/MASTER_ROADMAP.md` 正式 13 阶段顺序；Stage 1 统一配置中心与 Provider 架构、Stage 2 Runtime、Stage 3 扩展基础均已完成并合并；Stage 4 Plugins 插件系统增强位于 PR #6 验收中（未合并）；Stage 5–13 未开始。
 - 规格来源：`spec/PRODUCT_SPEC.md`、`spec/ROADMAP.md`、`spec/AGENT_RUNTIME.md`、`spec/API_SPEC.md`、`spec/ARCHITECTURE.md`、`spec/SECURITY.md`、负责人口述总纲
 - 架构路线：**路线 B 已由负责人确认**（见 `docs/adr/ADR-0001-dsh-compatibility-route-b.md`）：独立运行时 + DSH 基础兼容，不承诺 Cordis L2/L3。
-- 已合并基线：Phase 3 P0 安全加固（PR #1，Merge Commit `909f46a`）、Stage 1 统一配置中心（PR #2，Merge Commit `85720df`）与 Stage 2 Runtime 执行引擎（PR #4，Merge Commit `b24ea75`）均已合并至 `main`；Stage 3 扩展基础（PR #5）尚未合并。
+- 已合并基线：Phase 3 P0 安全加固（PR #1，Merge Commit `909f46a`）、Stage 1 统一配置中心（PR #2，Merge Commit `85720df`）、Stage 2 Runtime 执行引擎（PR #4，Merge Commit `b24ea75`）与 Stage 3 扩展基础（PR #5，Merge Commit `b5ff542`）均已合并至 `main`；Stage 4 插件系统增强（PR #6）尚未合并。
 
 ## 0. 状态定义与计数规则
 
@@ -24,6 +24,8 @@
 计数规则：文档、目录、接口定义、未合并分支、未实际调用的真实 API 均不能单独计为 DONE。
 
 **矩阵总数 66 项：DONE 24、PARTIAL 22、SCAFFOLD 0、MISSING 17、BLOCKED 2、NEEDS_CONFIRMATION 1。**
+
+> 2026-12-20 Stage 3 合并 / Stage 4 分支同步：PR #5 已由负责人合并（Merge Commit `b5ff542`，`main` Windows CI run `50509447563` success），Stage 3 状态为 ACCEPTED；E37/E39/E40/E41/E42/E43 因仍缺真实第三方 DSH/MCP E2E、远程 MCP、完整生态与沙箱隔离等关键能力，继续保持 PARTIAL，**不因合并改为 DONE**，计数不变。Stage 4 分支（PR #6，`feature/stage4-plugin-enhancements`，实现提交 `49ae049`）增强声明式 Manifest、配置 Schema、冲突诊断、完整生命周期与管理 UI，并新增 `tests/plugin-stage4.test.ts` 10 项测试；因未合并仍按 PARTIAL 证据记录，不计 DONE。Stage 5–13 未开始。
 
 > 2026-12-19 Stage 3 验收修复同步：依据 PR #5 分支实际实现与 `tests/extensions.test.ts` 20 项测试证据，E37/E39/E40/E41/E42/E43 由 MISSING 调整为 PARTIAL（均有真实实现与测试，但未合并、仍缺真实第三方 DSH/MCP E2E、远程 MCP、完整生命周期或沙箱隔离等关键能力），**均未标记 DONE**；合并验收前不改变 DONE 计数。同时确认 Plugin 新发现默认禁用、仅显式启用并通过校验后生效，路线图按正式 13 阶段顺序同步（Stage 1/2 已完成合并，Stage 3 PR #5 验收中，Stage 4–13 未开始）。
 
@@ -56,7 +58,7 @@ Stage 1 已通过 PR #2 合并进 `main`：
 | B11 | DeepSeek 默认模型 | DONE | 首次启动默认 DeepSeek、无假密钥、缺 Key 提示、Mock/兼容 Provider 切换、默认值测试 | 真实 DeepSeek E2E 仍受 B14 阻塞 |
 | B13 | 模型路由/选择 | PARTIAL | Agent/任务级模型选择、默认模型、启用/禁用、0–5 次可重试包装 | 无步骤级路由、降级链与费用策略 |
 
-真实 DeepSeek 端到端验证未完成（B14 仍 BLOCKED）；UI 浏览器自动化 E2E 未完成；Stage 2 Runtime 已合并，见 0.2；Stage 3 扩展基础分支实现与验收修复待重新验收，见 0.3。
+真实 DeepSeek 端到端验证未完成（B14 仍 BLOCKED）；UI 浏览器自动化 E2E 未完成；Stage 2 Runtime 与 Stage 3 扩展基础已合并，见 0.2/0.3；Stage 4 分支实现与证据待验收合并，见 0.4。
 
 
 ### 0.2 Stage 2 Runtime 合并记录（已合并，计入上方计数）
@@ -70,24 +72,32 @@ Stage 1 已通过 PR #2 合并进 `main`：
 - 阶段文档：`docs/phase4/STAGE2_RUNTIME_ARCHITECTURE.md`、`docs/phase4/STAGE2_FINAL_REPORT.md`
 - 说明：该阶段按负责人明确授权覆盖旧路线图中“Stage 2 = Skills/Plugins/MCP”的编号；Skills/Plugins/MCP 由后续阶段（本矩阵 0.3）承接。
 
-### 0.3 Stage 3 扩展基础（PR #5 分支实现与验收修复，未合并，按 PARTIAL 证据记录，不计 DONE）
+### 0.3 Stage 3 扩展基础（PR #5 已合并验收，分支实现按 PARTIAL 证据记录）
 
-分支 `feature/stage3-extensions`（PR #5，实现提交 `d015178`，文档提交 `a190287`，实现提交 Windows CI run `50478616661` success；验收修复提交 `dfa6477`，Windows CI run `50494247047` success）已实现路线 B 扩展基础；当前处于负责人验收阶段（未合并），验收阻塞修复（Plugin 默认禁用、路线图阶段编号同步）已在本分支完成，最新文档提交后 Head CI 以 PR #5 最新 checks 与 `docs/phase4/STAGE3_ACCEPTANCE_FIX_REPORT.md` 为准：
+Stage 3 已由负责人合并至 `main`（Merge Commit `b5ff542d1c96ddd05046e34815cd5c09b3d81fbb`，`main` Windows CI run `50509447563` success）；分支 `feature/stage3-extensions`（PR #5，实现提交 `d015178`，文档提交 `a190287`，验收修复提交 `dfa6477`）实现了路线 B 扩展基础，验收阻塞修复（Plugin 默认禁用、路线图阶段编号同步）已完成并随合并进入主线：
 
-| 对应 ID | 矩阵状态 | 分支实现证据 | 未完成/限制 |
+| 对应 ID | 矩阵状态 | 实现证据 | 未完成/限制 |
 | --- | --- | --- | --- |
-| E37 | PARTIAL | `packages/extensions/src/plugins.ts`、`apps/api/src/extension-service.ts`、声明式 manifest 严格校验、默认禁用/显式启用/失败隔离/审计与 12 项 Plugin 测试 | 未合并、不计 DONE；仅声明式 `prompt:append` / `tool:alias`；无真实第三方 DSH Plugin E2E、无 Cordis L2/L3；Stage 4 增强未开始 |
-| E39 | PARTIAL | `packages/extensions/src/skills.ts`、`skill` 工具、优先级/冲突/frontmatter/热更新/运行中禁用测试 | 未合并、不计 DONE；受控 frontmatter 子集；无真实第三方 DSH Skill 样本 E2E |
-| E40 | PARTIAL | `.agents/skills` 项目/用户级发现、优先级、冲突可见化、启停与热更新测试 | 未合并、不计 DONE；无真实生态样本 E2E |
-| E41 | PARTIAL | `.dsh/skills` 项目/用户级发现、优先级、冲突可见化、启停与热更新测试 | 未合并、不计 DONE；无真实生态样本 E2E |
-| E42 | PARTIAL | `packages/extensions/src/mcp.ts`、`apps/api/src/extension-service.ts`、`tests/fixtures/fake-mcp-server.mjs`、5 项 MCP/写保护测试 | 未合并、不计 DONE；仅独立 stdio；无远程 HTTP/SSE、OAuth、资源读取工具、prompts 资源、sampling/roots、真实第三方 MCP E2E；MCP 不是沙箱 |
-| E43 | PARTIAL | 权限校验（`prompt:append`、`tool:alias`）、风险只增、显式启停/卸载动态失效、`data/extensions-audit.jsonl`（发现/启用/禁用/失败）审计 | 未合并、不计 DONE；无代码隔离沙箱（Stage 9）、无完整升级/回滚生命周期（Stage 4） |
+| E37 | PARTIAL | `packages/extensions/src/plugins.ts`、`apps/api/src/extension-service.ts`、声明式 manifest 严格校验、默认禁用/显式启用/失败隔离/审计与 12 项 Plugin 用例；Stage 4 分支进一步增强但未合并 | 仍缺真实第三方 DSH Plugin E2E 与 Cordis L2/L3（路线 B 不支持）；Stage 4 分支未合并，不计 DONE |
+| E39 | PARTIAL | `packages/extensions/src/skills.ts`、`skill` 工具、优先级/冲突/frontmatter/热更新/运行中禁用测试 | 受控 frontmatter 子集；缺真实第三方 DSH Skill 样本 E2E |
+| E40 | PARTIAL | `.agents/skills` 项目/用户级发现、优先级、冲突可见化、启停与热更新测试 | 缺真实生态样本 E2E |
+| E41 | PARTIAL | `.dsh/skills` 项目/用户级发现、优先级、冲突可见化、启停与热更新测试 | 缺真实生态样本 E2E |
+| E42 | PARTIAL | `packages/extensions/src/mcp.ts`、`apps/api/src/extension-service.ts`、`tests/fixtures/fake-mcp-server.mjs`、5 项 MCP/写保护测试 | 仅独立 stdio；缺远程 HTTP/SSE、OAuth、资源读取工具、prompts 资源、sampling/roots、真实第三方 MCP E2E；MCP 不是沙箱 |
+| E43 | PARTIAL | 权限校验、风险只增、显式启停/卸载动态失效、`data/extensions-audit.jsonl` 审计；Stage 4 分支增加配置 Schema、完整生命周期、回滚/自动回滚与权限扩张重新启用约束（未合并） | 缺代码隔离沙箱（Stage 9）与真实第三方生态 E2E；Stage 4 分支未合并，不计 DONE |
 
 - 架构文档：`docs/phase4/STAGE3_EXTENSIONS_ARCHITECTURE.md`
 - 阶段报告：`docs/phase4/STAGE3_FINAL_REPORT.md`
 - 验收修复报告：`docs/phase4/STAGE3_ACCEPTANCE_FIX_REPORT.md`
 - 项目进度跟踪器：`docs/PROJECT_COMPLETION_TRACKER.md`
-- 未合并前不将 E37/E39/E40/E41/E42/E43 标记为 DONE；合并验收后再同步最终计数。
+
+### 0.4 Stage 4 Plugins 插件系统增强（PR #6 分支实现，未合并，按 PARTIAL 证据记录，不计 DONE）
+
+分支 `feature/stage4-plugin-enhancements`（PR #6，实现提交 `49ae049`）在 Stage 3 基础上实现：声明式贡献扩展（`commands`/`resources` 与对应权限）、`compatibility` 版本/平台校验、类型化 `config[]` Schema 与 `{{config.<key>}}` 模板引用校验、同名 Plugin id/工具别名冲突诊断；项目级 Plugin 安装/启停/升级（失败自动回滚）/单层回滚/安全卸载与状态持久化；配置中心插件详情页与真实 API 操作；新增 `plugin_command`/`plugin_resource` 声明式工具（不执行代码，进入统一工具配置/Agent allowlist/Runtime/审批）。Stage 3 的 `store.json` 结构与既有审计保持兼容；仍不加载第三方代码、不引入 Cordis/L2/L3。
+
+- 架构文档：`docs/phase4/STAGE4_PLUGIN_ARCHITECTURE.md`
+- 验收报告：`docs/phase4/STAGE4_ACCEPTANCE_REPORT.md`
+- 最终报告：`docs/phase4/STAGE4_FINAL_REPORT.md`
+- 未合并前 E37/E43 仍按 PARTIAL 记录，不计 DONE；Stage 5–13 未开始。
 
 ## A. 配置与可扩展核心（7 项）
 
@@ -149,13 +159,13 @@ Stage 1 已通过 PR #2 合并进 `main`：
 
 | ID | 总纲要求 | 状态 | 当前实现位置 | 测试/运行证据 | 缺失内容 | 后续建议 | 依赖 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| E37 | 兼容 DSH Plugins（基础/声明式，非 Cordis L2/L3） | PARTIAL | `packages/extensions/src/plugins.ts`、`packages/core/src/extensions.ts`、`apps/api/src/extension-service.ts`、`ConfigurationCenter.tsx` | PR #5（未合并）：声明式 manifest 发现/严格校验/默认禁用/显式启用/失败隔离/审计；`tests/extensions.test.ts` 12 项 Plugin 用例（默认禁用 Prompt/工具零贡献、显式启用、非法/降风险拒绝、重启持久化、审计区分） | 未合并、不计 DONE；仅声明式 `prompt:append`/`tool:alias`；无真实第三方 DSH Plugin E2E 与 Cordis L2/L3；Stage 4 插件系统增强未开始 | PR #5 验收合并后再复核；Stage 4 扩声明式能力；不得引入代码模块除非重开 ADR | E44、E43 |
+| E37 | 兼容 DSH Plugins（基础/声明式，非 Cordis L2/L3） | PARTIAL | `packages/extensions/src/plugins.ts`、`packages/extensions/src/plugin-runtime.ts`、`packages/core/src/extensions.ts`、`apps/api/src/extension-service.ts`、`ConfigurationCenter.tsx` | Stage 3 PR #5 已合并（`b5ff542`）：声明式 manifest 严格校验、默认禁用/显式启用/失败隔离/审计；Stage 4 分支 `49ae049`（未合并）：兼容性/配置 Schema/命令与资源贡献/冲突诊断与 10 项新测试 | 仍缺真实第三方 DSH Plugin E2E 与 Cordis L2/L3；Stage 4 分支未合并，不计 DONE | 验收合并 Stage 4；不得引入代码模块除非重开 ADR | E44、E43 |
 | E38 | 兼容 DSH Plugins（L2/L3） | BLOCKED | 当前是独立 Fastify/React 运行时 | `docs/phase0/UPSTREAM_ANALYSIS.md` 结论：独立实现无法承载 Cordis L2/L3 | 无 Cordis 运行时、`ctx` 服务/UI 扩展；ADR-0001 已明确不支持 | 不纳入路线 B 验收；不得对外宣称支持；若未来成为硬要求，重开 ADR 评估 Fork | E44 |
-| E39 | 兼容 DSH Skills 内容与加载 | PARTIAL | `packages/extensions/src/skills.ts`、`apps/api/src/extension-service.ts`（`skill` 工具）、`packages/core/src/extensions.ts` | PR #5（未合并）：SKILL.md/frontmatter 受控子集解析、目录优先级/冲突、启停/热更新、运行中禁用立即失效；`tests/extensions.test.ts` Skill 用例 | 未合并、不计 DONE；无真实第三方 DSH Skill 样本 E2E；仅支持受控 frontmatter 子集（不支持多行/数组/锚点），`allowed-tools` 不授予权限 | PR #5 验收后补真实 Skill 样本 E2E；扩展前重开范围评审 | E40/E41、ADR-0001 |
-| E40 | 支持 `.agents/skills` | PARTIAL | `packages/extensions/src/skills.ts`、`apps/api/src/extension-service.ts` | PR #5（未合并）：项目/用户级 `.agents/skills` 发现、优先级、冲突可见化、启停、热更新与 `skill` 调用测试 | 未合并、不计 DONE；无真实生态样本 E2E | PR #5 验收合并；后续补 E2E 样本 | E39 |
-| E41 | 支持 `.dsh/skills` | PARTIAL | `packages/extensions/src/skills.ts`、`apps/api/src/extension-service.ts` | PR #5（未合并）：项目/用户级 `.dsh/skills` 发现、优先级（低于 `.agents`）、冲突可见化、热更新测试 | 未合并、不计 DONE；无真实生态样本 E2E | 同上，与 `.agents` 共用 Provider | E39 |
-| E42 | MCP 支持/网关 | PARTIAL | `packages/extensions/src/mcp.ts`、`apps/api/src/extension-service.ts`、`tests/fixtures/fake-mcp-server.mjs` | PR #5（未合并）：独立 stdio JSON-RPC 客户端、工具/资源发现、风险固定 L2 与审批、超时/取消/断连/重连/回收、错误隔离与扩展写回环保护测试 | 未合并、不计 DONE；无远程 HTTP/SSE、OAuth、资源读取工具、prompts、sampling/roots、真实第三方 MCP 服务器 E2E；MCP 不是沙箱，进程/网络隔离属 Stage 9 | PR #5 验收合并；Stage 5 做 MCP 增强；与 Stage 9 协调网络/隔离 | E43、ADR-0001 |
-| E43 | 插件权限、隔离、生命周期 | PARTIAL | `packages/core/src/extensions.ts`、`packages/extensions/src/plugins.ts`、`apps/api/src/extension-service.ts`、`data/extensions-audit.jsonl` | PR #5（未合并）：manifest 权限模型（`prompt:append`/`tool:alias`）、风险只增、显式启停/卸载动态失效、发现/启用/禁用/失败审计；`tests/extensions.test.ts` 12 项 Plugin 用例 | 未合并、不计 DONE；无代码沙箱级隔离（Stage 9）、无升级/回滚完整生命周期（Stage 4）、无真实第三方生态 E2E | PR #5 验收合并；隔离依赖 Stage 9，生命周期增强在 Stage 4 | E37/E38、G53 |
+| E39 | 兼容 DSH Skills 内容与加载 | PARTIAL | `packages/extensions/src/skills.ts`、`apps/api/src/extension-service.ts`（`skill` 工具）、`packages/core/src/extensions.ts` | Stage 3 PR #5 已合并（`b5ff542`）：SKILL.md/frontmatter 受控子集解析、目录优先级/冲突、启停/热更新、运行中禁用立即失效；`tests/extensions.test.ts` Skill 用例 | 无真实第三方 DSH Skill 样本 E2E；仅支持受控 frontmatter 子集（不支持多行/数组/锚点），`allowed-tools` 不授予权限 | 后续补真实 Skill 样本 E2E；扩展前重开范围评审 | E40/E41、ADR-0001 |
+| E40 | 支持 `.agents/skills` | PARTIAL | `packages/extensions/src/skills.ts`、`apps/api/src/extension-service.ts` | Stage 3 PR #5 已合并（`b5ff542`）：项目/用户级 `.agents/skills` 发现、优先级、冲突可见化、启停、热更新与 `skill` 调用测试 | 无真实生态样本 E2E | 后续补 E2E 样本 | E39 |
+| E41 | 支持 `.dsh/skills` | PARTIAL | `packages/extensions/src/skills.ts`、`apps/api/src/extension-service.ts` | Stage 3 PR #5 已合并（`b5ff542`）：项目/用户级 `.dsh/skills` 发现、优先级（低于 `.agents`）、冲突可见化、热更新测试 | 无真实生态样本 E2E | 与 `.agents` 共用 Provider；补 E2E 样本 | E39 |
+| E42 | MCP 支持/网关 | PARTIAL | `packages/extensions/src/mcp.ts`、`apps/api/src/extension-service.ts`、`tests/fixtures/fake-mcp-server.mjs` | Stage 3 PR #5 已合并（`b5ff542`）：独立 stdio JSON-RPC 客户端、工具/资源发现、风险固定 L2 与审批、超时/取消/断连/重连/回收、错误隔离与扩展写回环保护测试 | 无远程 HTTP/SSE、OAuth、资源读取工具、prompts、sampling/roots、真实第三方 MCP 服务器 E2E；MCP 不是沙箱，进程/网络隔离属 Stage 9 | Stage 5 做 MCP 增强；与 Stage 9 协调网络/隔离 | E43、ADR-0001 |
+| E43 | 插件权限、隔离、生命周期 | PARTIAL | `packages/core/src/extensions.ts`、`packages/extensions/src/plugins.ts`、`packages/extensions/src/plugin-runtime.ts`、`apps/api/src/extension-service.ts`、`data/extensions-audit.jsonl` | Stage 3 PR #5 已合并（`b5ff542`）：权限模型、风险只增、显式启停/卸载动态失效、审计；Stage 4 分支 `49ae049`（未合并）：配置 Schema、安装/升级/自动回滚/回滚/卸载、权限扩张重新启用、完整生命周期审计与 10 项新测试 | 无代码沙箱级隔离（Stage 9）、真实第三方生态 E2E；Stage 4 分支未合并，不计 DONE | 验收合并 Stage 4；隔离依赖 Stage 9 | E37/E38、G53 |
 | E44 | DSH 兼容等级决策（L0–L3） | DONE | `docs/adr/ADR-0001-dsh-compatibility-route-b.md` | 负责人确认路线 B；ADR 已记录支持范围与不支持项 | 无（决策完成）；L2/L3 明确排除 | 按 ADR 执行 Skills/声明式扩展；任何 L2/L3 或上游插件即插即用需求必须重开 ADR | 无 |
 
 **路线 B 兼容边界（摘要）**：支持 DSH Skills 内容与目录发现（PR #5 实现，验收中）、受控声明式扩展（PR #5 实现，验收中；Plugin 默认禁用、明确启用后生效）、独立 MCP stdio（PR #5 实现，验收中，不是沙箱）；不支持 Cordis 插件模块、L2 服务/API 扩展、L3 客户端/UI 扩展、上游 Profile/Bundle 语义与任意第三方插件即插即用。详见 ADR-0001 第 3 节。
@@ -194,14 +204,14 @@ Stage 1 已通过 PR #2 合并进 `main`：
 | H62 | 多实例与任务恢复 | PARTIAL | `Store` 事件日志、`RuntimeEngine.recoverInterrupted`、`CheckpointStore`、`data/checkpoints/<taskId>.json` | 持久化/重启测试；Stage 2 支持 `paused` 任务跨重启从检查点恢复（同进程/重启一致、当前 Prompt/配置重新解析），运行中中断任务仍安全关闭为 cancelled | 无排队/多实例/租约/Worker 恢复；仅单进程本地检查点 | 引入任务队列与租约；先从单机多进程测试开始 | H61 |
 | H63 | 可观测性（OTel/Trace/Metrics） | MISSING | 仅 Fastify/console 日志；`/health` | 无 | 无 Trace、指标、结构化审计、告警 | 云端前接入 OTel；先定义任务/工具/模型指标 | H61 |
 | H64 | 配额、计费、用量 | MISSING | task 内有 token 用量字段 | 事件/详情展示 usage | 无用量记录 API、配额、计费、限流 | 先做 usage_records 与单用户预算；计费后置 | G54/H61 |
-| H65 | 测试覆盖完整性 | PARTIAL | `main` 基线 15 个 Vitest 文件 254 项（本地 253 通过/1 跳过；CI run 50332843450 success）；Stage 3 分支 `tests/extensions.test.ts` 20 项（分支共 16 文件 274 项：本地 273 通过/1 跳过；修复提交 `dfa6477` CI run `50494247047` success；文档提交后最新 Head CI 见 PR/验收修复报告） | 主线 CI run 50332843450；Stage 3 分支本地验证与修复提交 Windows CI run `50494247047` success | 仍无自动化浏览器 UI E2E、无租户/沙箱/多 Agent 测试、无覆盖率阈值；Stage 3 测试尚未计入 `main` | 按能力域补测试；CI 增加覆盖率与安全场景 | 各阶段 |
+| H65 | 测试覆盖完整性 | PARTIAL | `main` 基线 16 个 Vitest 文件 274 项（本地 273 通过/1 跳过；PR #5 合并后）；Stage 4 分支 `tests/plugin-stage4.test.ts` 10 项（分支共 17 文件 284 项：本地 283 通过/1 跳过；实现提交 `49ae049`） | Stage 3 `main` Windows CI run `50509447563` success；Stage 4 分支本地全量测试/类型/格式/构建与 Windows CI 记录见 `docs/phase4/STAGE4_FINAL_REPORT.md` | 仍无自动化浏览器 UI E2E、无租户/沙箱/多 Agent 测试、无覆盖率阈值；Stage 4 测试尚未计入 `main` | 按能力域补测试；CI 增加覆盖率与安全场景 | 各阶段 |
 | H66 | 正式发布、签名、自动更新 | MISSING | 无 Release；安装包未签名 | 无 | 无签名、图标、自动更新、SBOM、发布流水线 | 发布阶段统一做；默认 draft Release，人工确认 | H59/H60 |
 
 ## 1. 关键结论
 
-1. **完成度不能按 274 个测试推断**：测试集中在独立 V0.2 核心、安全边界、Stage 1 配置中心、Stage 2 Runtime 与 Stage 3 扩展基础（PR #5 待验收）；DSH 完整生态、多 Agent、Memory、Sandbox、Docker、认证等关键总纲能力仍未实现。
+1. **完成度不能按 284 个测试推断**：测试集中在独立 V0.2 核心、安全边界、Stage 1 配置中心、Stage 2 Runtime、Stage 3 扩展基础（已合并）与 Stage 4 插件增强（PR #6 待验收）；DSH 完整生态、多 Agent、Memory、Sandbox、Docker、认证等关键总纲能力仍未实现。
 2. **Phase 2 的“V0.2 已完成”是对 `docs/ROADMAP.md` 自定义范围的验收**，不是对 `spec/ROADMAP.md` 的验收；后者要求的 Patch、Project Analyzer、Test Runner 仍未完成。
 3. **DSH 路线已由 ADR-0001 定为路线 B**：保留独立运行时，只做 Skills 内容与受控声明式扩展；L2/L3 技术不可达且明确不支持，不再作为验收阻塞项，但任何对外表述不得夸大为“完整 DSH 插件兼容”。
 4. **Phase 1 的 DSH 插件/Skill 证据不在本仓库**：那些证据来自外部 `H:/harness/dsh-upstream`（上游 DSH Fork），不能作为当前公开仓库的能力证明。
-5. **本次 Stage 3 验收修复修改了 Plugin 默认禁用/显式启用校验实现与相关测试，并同步正式阶段编号与文档**；Stage 1/2 已验收核心架构、Stage 3 现有 Skills/MCP 行为与安全审批/路径/回环边界未被削弱；E37/E39/E40/E41/E42/E43 按分支真实证据记为 PARTIAL，未标记 DONE。
+5. **Stage 4 分支增强声明式 Manifest、配置 Schema、冲突诊断、完整生命周期与管理 UI，并保持新插件默认禁用、权限/风险只增、统一 Tool/Agent/Runtime/审批边界与 Stage 3 数据兼容**；Stage 1/2 已验收核心架构、Stage 3 已合并行为与安全审批/路径/回环边界未被削弱；E37/E39/E40/E41/E42/E43 按真实覆盖边界继续保持 PARTIAL，未标记 DONE。
 6. **路线 B 不降低其余总纲目标**：多 Agent、Memory、Sandbox、Docker/自托管、Codex 风格 Windows 工作台仍在范围内，只是按独立运行时实现。

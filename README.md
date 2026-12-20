@@ -15,9 +15,9 @@ An independently implemented AI coding harness. V0.2 是**本机可信开发**�
 
 ## 功能状态
 
-已实现并经 Windows CI 验证（Phase 1/2/3、Stage 1 配置中心与 Stage 2 Runtime 已合并至 main；Stage 3 扩展基础在 PR #5 验收中，未合并）：
+已实现并经 Windows CI 验证（Phase 1/2/3、Stage 1 配置中心、Stage 2 Runtime 与 Stage 3 扩展基础已合并至 main；Stage 4 Plugins 插件系统增强位于 PR #6 验收中，未合并）：
 
-阶段顺序（正式基线，详见 [MASTER_ROADMAP](docs/MASTER_ROADMAP.md)）：Stage 1 统一配置中心与 Provider 架构（已完成并合并）→ Stage 2 Runtime 执行引擎（已完成并合并）→ Stage 3 扩展基础（PR #5 验收中）→ Stage 4 Plugins 增强 → Stage 5 MCP 增强 → Stage 6 Workflow → Stage 7 Multi-Agent → Stage 8 Memory → Stage 9 Sandbox → Stage 10 DSH-Purge 内置功能套件 → Stage 11 Codex 级 Windows 桌面工作台 → Stage 12 Docker、自托管与部署体系 → Stage 13 稳定性、正式发布与开源生态。Stage 4–13 均未开始，后续阶段严格按编号与验收推进。
+阶段顺序（正式基线，详见 [MASTER_ROADMAP](docs/MASTER_ROADMAP.md)）：Stage 1 统一配置中心与 Provider 架构（已完成并合并）→ Stage 2 Runtime 执行引擎（已完成并合并）→ Stage 3 扩展基础（已完成并合并）→ Stage 4 Plugins 增强（PR #6 验收中）→ Stage 5 MCP 增强 → Stage 6 Workflow → Stage 7 Multi-Agent → Stage 8 Memory → Stage 9 Sandbox → Stage 10 DSH-Purge 内置功能套件 → Stage 11 Codex 级 Windows 桌面工作台 → Stage 12 Docker、自托管与部署体系 → Stage 13 稳定性、正式发布与开源生态。Stage 5–13 均未开始，后续阶段严格按编号与验收推进。
 
 - 桌面安装包、免安装版、首次启动、健康检查与静默卸载（GitHub Actions）
 - 统一配置中心：Prompt、Agent、Tool、Workflow、Model 可配置并校验
@@ -27,10 +27,11 @@ An independently implemented AI coding harness. V0.2 是**本机可信开发**�
 - 工作区路径约束、凭据文件屏蔽、命令审批、预算与超时
 - Stage 2 Runtime：统一任务生命周期（创建/启动/暂停/恢复/取消）、检查点与跨重启恢复、Provider 网关超时/取消/错误归一化、工具生命周期与标准结果、Token 用量统计、统一进度/日志事件
 - Stage 3 扩展基础（路线 B）：Skills 内容发现（`.agents/skills`、`.dsh/skills`）、受控声明式 Plugins（新发现默认禁用，明确启用并通过校验后生效）、独立 MCP stdio 客户端；贡献工具进入统一 Tool 配置与审批流程；不包含 Cordis L2/L3，MCP 不是安全沙箱
+- Stage 4 Plugins 插件系统增强（PR #6 验收中）：声明式兼容性/配置 Schema/命令与资源配置/冲突诊断；安装、启用、禁用、升级（失败自动回滚）、回滚与卸载生命周期及审计；配置中心插件详情与管理操作；继续不加载第三方代码、不引入 Cordis/L2/L3
 
-暂未实现（详见 [阶段路线图](docs/MASTER_ROADMAP.md)，Stage 4–13 均未开始）：
+暂未实现（详见 [阶段路线图](docs/MASTER_ROADMAP.md)，Stage 5–13 均未开始）：
 
-- 扩展增强：Plugins 插件系统增强（Stage 4）、MCP 远程/SSE 与资源读取（Stage 5）
+- 扩展增强：MCP 远程/SSE 与资源读取（Stage 5）
 - 工作流执行引擎、Multi-Agent、Memory 与 Sandbox 安全执行环境（Stage 6–9）
 - DSH-Purge 内置功能套件、Codex 级 Windows 工作台、Docker/自托管与正式发布/开源生态（Stage 10–13）
 - Cordis 插件模块与 DSH L2/L3 兼容、插件市场、MCP 安全沙箱（路线 B 明确不支持/不由 MCP 提供）
@@ -101,7 +102,7 @@ mkdir -p workspaces/demo && printf 'export const hello = () => "hello";\n' > wor
 
 Workflow 本阶段只保存并校验步骤/依赖，不执行多 Agent 流程。Prompt 支持 `{{workspace}}`、`{{task}}`、`{{model}}`、`{{date}}` 变量。Tool 风险只能上调，不能降低，也不能绕过命令审批。
 
-「扩展」页签提供路线 B 扩展入口（Stage 3，PR #5 验收中）：Skills 从项目/用户 `.agents/skills`、`.dsh/skills` 发现 SKILL.md；Plugins 只解析声明式 `plugin.json`（不加载插件代码 / Cordis / L2/L3），**新发现 Plugin 默认处于 `discovered`（禁用），必须由用户明确启用并通过 manifest、权限与风险底线校验后，才注入 Prompt 或注册工具别名**，禁用/卸载后立即失效并写审计；MCP 使用独立 stdio 客户端，MCP 工具默认 L2 并需审批，但 MCP 不是安全沙箱。扩展配置保存在 `store.json` 的 `extensions` 节，变更（发现/启用/禁用/失败）写入 `data/extensions-audit.jsonl`。
+「扩展」页签提供路线 B 扩展入口（Stage 3 已合并；Stage 4 PR #6 验收中）：Skills 从项目/用户 `.agents/skills`、`.dsh/skills` 发现 SKILL.md；Plugins 只解析声明式 `plugin.json`（不加载插件代码 / Cordis / L2/L3），**新发现或新安装 Plugin 默认处于禁用状态，必须由用户明确启用并通过 manifest、权限、配置与风险底线校验后，才注入 Prompt、注册工具别名或提供声明式命令/资源**，禁用/卸载后立即失效并写审计。Stage 4 在配置中心提供插件详情页（版本/状态/兼容性/权限/贡献/配置/冲突/诊断/审计），并支持升级（失败自动回滚）、回滚、启用/禁用与卸载，所有按钮连接真实 API。MCP 使用独立 stdio 客户端，MCP 工具默认 L2 并需审批，但 MCP 不是安全沙箱。扩展配置保存在 `store.json` 的 `extensions` 节（含 `pluginConfigs`、`pluginStates`，兼容旧数据），生命周期与变更审计写入 `data/extensions-audit.jsonl`。
 
 详细说明：[配置中心架构](docs/phase4/CONFIG_CENTER_ARCHITECTURE.md)、[DeepSeek 配置](docs/phase4/DEEPSEEK_SETUP.md)、[Provider 适配器指南](docs/phase4/PROVIDER_ADAPTER_GUIDE.md)。
 
@@ -206,6 +207,12 @@ $r.Changes
 | GET    | `/api/v1/extensions/audit?limit=`       | 扩展配置变更审计                                        |
 | PUT    | `/api/v1/extensions/skills/:name`       | 启停 Skill `{ "enabled": true\|false }`                |
 | PUT    | `/api/v1/extensions/plugins/:id`        | 启停声明式 Plugin                                       |
+| GET    | `/api/v1/extensions/plugins/:id?workspace=` | 查看插件详情（清单、贡献、配置、冲突诊断与审计） |
+| POST   | `/api/v1/extensions/plugins/install?workspace=` | 安装声明式 Plugin 清单（默认禁用）               |
+| PUT    | `/api/v1/extensions/plugins/:id/config?workspace=` | 按 Schema 校验并保存插件配置                 |
+| POST   | `/api/v1/extensions/plugins/:id/upgrade?workspace=` | 升级插件（失败自动回滚）                      |
+| POST   | `/api/v1/extensions/plugins/:id/rollback?workspace=` | 回滚到归档的上一版本                         |
+| DELETE | `/api/v1/extensions/plugins/:id?workspace=` | 卸载项目级插件（立即禁用并删除目录）             |
 | POST   | `/api/v1/extensions/mcp`                | 新增 MCP stdio 服务器                                   |
 | PUT/DELETE | `/api/v1/extensions/mcp/:id`        | 更新/删除 MCP 服务器                                    |
 
