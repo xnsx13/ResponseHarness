@@ -145,7 +145,7 @@
 **产品验收**：用户可安全管理多个声明式 Plugin 的发现、明确启用、升级/回滚/禁用/卸载与问题诊断，禁用/卸载后贡献立即消失。
 **测试要求**：权限绕过、非法 manifest、风险降级、冲突、回滚与审计完整性。
 
-### Stage 5 — MCP 集成系统增强（IN_PROGRESS，独立分支开发/PR 验收阶段）
+### Stage 5 — MCP 集成系统增强（ACCEPTANCE_READY，PR #7 验收阶段，未合并）
 
 **目标**：在 Stage 3 独立 stdio MCP 客户端基础上增强 MCP 接入能力；MCP 仍不是安全沙箱。
 
@@ -159,7 +159,7 @@
 
 **依赖**：Stage 3 与 Stage 4 均已验收合并（Stage 4 PR #6 Merge `e2b4d12`）；远程网络出口与密钥隔离已与 Stage 9 预协调（见 `docs/adr/ADR-0002-mcp-remote-transport-network-policy.md`），完整 G55 全局网络出口策略仍归 Stage 9。
 
-**当前状态**：IN_PROGRESS（本地实现与全量测试通过；独立分支 `feature/stage5-mcp-enhancements` 从 `main@e2b4d12` 创建，未合并）。MCP 仍不是安全沙箱；Stage 5 未获负责人验收合并前不得进入 Stage 6，Stage 6–13 保持未开始。
+**当前状态**：ACCEPTANCE_READY（本地实现与全量验证通过：19 文件 306 项测试，305 通过 / 1 跳过；实现提交 `1b32ba259022e219206c07098552182495364fbc` 的分支 Windows CI run `51818931116` **success**；独立分支 `feature/stage5-mcp-enhancements` 从 `main@e2b4d12` 创建，PR #7 目标 `main` 保持 OPEN、未合并）。MCP 仍不是安全沙箱；Stage 5 未获负责人验收合并前不得进入 Stage 6，Stage 6–13 保持未开始。
 
 **工程验收**：假 MCP/HTTP 服务器集成测试；认证/断连/重连/超时/取消/资源读取测试；审批与风险底线回归；Windows CI 全绿。
 

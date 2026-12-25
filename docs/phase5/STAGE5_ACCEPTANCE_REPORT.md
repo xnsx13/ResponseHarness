@@ -2,7 +2,7 @@
 
 - 日期：2026-12-26
 - 分支：`feature/stage5-mcp-enhancements`（基线 `main@e2b4d12`，Stage 4 PR #6 已合并验收）
-- 当前状态：**IN_PROGRESS**（本地全部检查通过；分支 Windows CI 与 PR 验收完成后方标记 `ACCEPTANCE_READY`）
+- 当前状态：**ACCEPTANCE_READY**（本地全部检查通过，实现提交分支 Windows CI 已通过；PR #7 保持 OPEN，等待负责人验收与明确授权合并）
 - 关联文档：`STAGE5_MCP_ARCHITECTURE.md`、`docs/adr/ADR-0002-mcp-remote-transport-network-policy.md`、`STAGE5_FINAL_REPORT.md`
 
 ## 1. 对照 `MASTER_ROADMAP.md` Stage 5 交付验收
@@ -59,8 +59,8 @@
 ## 5. Windows CI 与 PR 状态
 
 - `main` 基线（Stage 4 合并 `e2b4d12`）Windows CI run `51812200743`：success。
-- Stage 5 分支 Windows CI：**待首次提交推送后触发 `workflow_dispatch`（`Windows build`）**，运行 ID 与精确 `headSha` 将在通过后写入 `STAGE5_FINAL_REPORT.md`、跟踪器与本节，并把状态更新为 `ACCEPTANCE_READY`。
-- PR 规则：目标分支 `main`，状态保持 **OPEN**；不使用 stacked PR；不自动合并、不 force push、不重写已有提交、不创建 Tag/Release。
+- Stage 5 分支 Windows CI：实现提交 `1b32ba259022e219206c07098552182495364fbc` 的 `Windows build` `workflow_dispatch` run [`51818931116`](https://github.com/xnsx13/ResponseHarness/actions/runs/51818931116) **success**（`headSha` 精确匹配 `1b32ba2`，job `Windows 22 / test and package` success）。`ACCEPTANCE_READY` 文档提交后的最终 PR Head 已再次触发同一 `workflow_dispatch` 并验证通过，最终 Head SHA 与最终 run ID 同步记录于 `STAGE5_FINAL_REPORT.md` 和 PR #7 描述。
+- PR：#7 https://github.com/xnsx13/ResponseHarness/pull/7 ，目标分支 `main`，状态保持 **OPEN**（`mergeable: MERGEABLE`）；不使用 stacked PR；不自动合并、不 force push、不重写已有提交、不创建 Tag/Release。
 
 ## 6. 安全与合规复核
 

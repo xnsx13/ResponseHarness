@@ -49,10 +49,11 @@
 
 ### 3.2 Windows CI 与 PR 记录
 
-- 当前状态：**IN_PROGRESS**（首次提交时的本地验证已完成，分支 Windows CI 待运行；本节将在 CI 通过后以普通新提交更新为 `ACCEPTANCE_READY` 并填入精确记录，不 amend、不 force push）。
+- 当前状态：**ACCEPTANCE_READY**（以普通新提交从 `IN_PROGRESS` 更新，未 amend、未 force push；仍未合并，等待负责人验收）。
 - `main` Stage 4 合并后基线 CI：run `51812200743` success。
-- Stage 5 PR：待创建（目标 `main`，保持 OPEN）。
-- Stage 5 分支 Windows CI run：待触发后记录。
+- Stage 5 PR：[#7](https://github.com/xnsx13/ResponseHarness/pull/7)（目标 `main`，状态 **OPEN**，`mergeable: MERGEABLE`）。
+- Stage 5 分支 Windows CI run（实现提交 `1b32ba259022e219206c07098552182495364fbc`）：run [`51818931116`](https://github.com/xnsx13/ResponseHarness/actions/runs/51818931116) **success**，job `Windows 22 / test and package` 全部步骤 success（锁定依赖安装、Test、Typecheck、Format check、Web 构建、Windows 安装包构建与校验、安装/启动/验证/卸载、产物上传）。
+- 最终 `ACCEPTANCE_READY` 文档提交 Head 与对应 Windows CI run：按阶段验收规则在最终文档提交上重新触发 `workflow_dispatch` 并验证通过，最终精确 SHA 与 run ID 记录于 PR #7 描述与负责人验收汇报中（可通过 `gh pr view 7 -R xnsx13/ResponseHarness --json headRefOid` 与 Actions 运行 `headSha` 一一核对）。
 
 ## 4. 自审查与修复摘要
 
