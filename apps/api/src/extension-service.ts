@@ -5,6 +5,7 @@ import path from "node:path";
 import { z } from "zod";
 import {
   HarnessError,
+  normalizeMcpServerConfig,
   redactSecrets,
   riskRank,
   type ExtensionAuditEntry,
@@ -22,18 +23,25 @@ import {
   type PluginView,
   type RegisteredTool,
   type SkillDescriptor,
+  type ToolExample,
   type ToolExecutionResult,
   type ToolRegistry
 } from "@response-harness/core";
 import {
   McpClientManager,
+  assertMcpUrlPolicy,
+  mcpPromptGetToolName,
+  mcpResourceReadToolName,
   renderPluginTemplate,
   resolvePluginConfig,
+  sanitizeUrlForAudit,
   scanPlugins,
   scanSkills,
+  validateMcpToolArguments,
   validatePluginConfigValues,
   validatePluginManifest,
   type BuiltinToolInfo,
+  type McpConnectOptions,
   type DiscoveredPlugin,
   type DiscoveredSkill,
   type InvalidPlugin,
@@ -41,6 +49,7 @@ import {
   type SkillScanIssue
 } from "@response-harness/extensions";
 import type { ContributedToolDescriptor, ToolCatalogEntry } from "./config-service.js";
+import type { KeyStore } from "./keystore.js";
 import type { ApiSettings } from "./settings.js";
 import type { Store } from "./store.js";
 
@@ -55,6 +64,8 @@ export interface ExtensionServiceOptions {
   /** Overrides the user home directory (tests isolate user-level skills here). */
   homeDir?: string;
   builtinTools: () => ToolCatalogEntry[];
+  /** Shared credential store (Electron safeStorage or 0600 keys.json) for MCP secrets. */
+  keys?: KeyStore;
 }
 
 const skillToolInputSchema = z.object({ name: z.string().min(1).max(64) }).strict();
@@ -205,6 +216,18 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
+function mcpKeyName(serverId: string): string {
+  return `mcp-auth:${serverId}`;
+}
+
+interface McpToolSpec {
+  name: string;
+  description: string;
+  parameters: Record<string, unknown>;
+  examples?: ToolExample[];
+  kind: "call" | "resource_read" | "prompt_get";
+}
+
 function slugifyServerId(name: string): string {
   const slug = name
     .toLowerCase()
@@ -233,12 +256,17 @@ export class ExtensionService {
   private issues: ExtensionIssue[] = [];
   private auditEntries: ExtensionAuditEntry[] = [];
   private readonly auditedPluginDiscoveries = new Set<string>();
+  private readonly keys?: KeyStore;
+  private readonly mcpAuthTokens = new Set<string>();
+  private readonly mcpSecretsCache = new Map<string, string>();
+  private readonly mcpAuthRevisions: Record<string, number> = {};
   private queue: Promise<void> = Promise.resolve();
 
   constructor(options: ExtensionServiceOptions) {
     this.settings = options.settings;
     this.store = options.store;
     this.builtinTools = options.builtinTools;
+    this.keys = options.keys;
     this.homeDir = options.homeDir ?? os.homedir();
     this.auditFile = path.join(this.settings.dataDir, "extensions-audit.jsonl");
   }
@@ -275,6 +303,55 @@ export class ExtensionService {
         console.warn("[harness] failed to load extension audit log", error);
       }
     }
+    for (const server of this.store.extensionSettings.mcpServers) {
+      if (!server.auth || server.auth.type === "none" || !this.keys) continue;
+      try {
+        const secret = await this.keys.get(mcpKeyName(server.id));
+        if (secret) {
+          this.mcpAuthTokens.add(server.id);
+          this.mcpSecretsCache.set(server.id, secret);
+        }
+      } catch {
+        // Missing/corrupt credential is surfaced via hasAuthToken=false and connection auth failure.
+      }
+    }
+  }
+
+  private async resolveMcpSecret(serverId: string): Promise<string | null> {
+    if (this.mcpSecretsCache.has(serverId)) return this.mcpSecretsCache.get(serverId) ?? null;
+    if (!this.keys) return null;
+    const secret = await this.keys.get(mcpKeyName(serverId));
+    if (secret) this.mcpSecretsCache.set(serverId, secret);
+    return secret;
+  }
+
+  private mcpSyncOptions(workspace: WorkspaceContext | null = this.workspace): McpConnectOptions {
+    return {
+      cwd: workspace?.dir ?? this.settings.workspaceRoot,
+      version: this.settings.version,
+      resolveSecret: (serverId) => this.resolveMcpSecret(serverId),
+      authRevisions: this.mcpAuthRevisions
+    };
+  }
+
+  private async storeMcpSecret(serverId: string, secret: string): Promise<void> {
+    if (!this.keys) {
+      throw new HarnessError(
+        "config_invalid",
+        "Key store is not configured for MCP credentials; secret was not persisted."
+      );
+    }
+    await this.keys.set(mcpKeyName(serverId), secret);
+    this.mcpAuthTokens.add(serverId);
+    this.mcpSecretsCache.set(serverId, secret);
+    this.mcpAuthRevisions[serverId] = (this.mcpAuthRevisions[serverId] ?? 0) + 1;
+  }
+
+  private async clearMcpSecret(serverId: string): Promise<void> {
+    if (this.keys) await this.keys.delete(mcpKeyName(serverId));
+    this.mcpAuthTokens.delete(serverId);
+    this.mcpSecretsCache.delete(serverId);
+    this.mcpAuthRevisions[serverId] = (this.mcpAuthRevisions[serverId] ?? 0) + 1;
   }
 
   private enqueue<T>(operation: () => Promise<T>): Promise<T> {
@@ -512,10 +589,22 @@ export class ExtensionService {
   private mcpViews(): McpServerView[] {
     return this.store.extensionSettings.mcpServers.map((config) => {
       const state = this.mcp.getState(config.id);
+      const base = {
+        ...config,
+        args: [...config.args],
+        ...(config.network ? { network: { ...config.network } } : {}),
+        ...(config.auth ? { auth: { ...config.auth } } : {}),
+        prompts: [] as McpServerView["prompts"],
+        hasAuthToken: this.mcpAuthTokens.has(config.id),
+        lastConnectedAt: null as number | null,
+        lastHealthCheckAt: null as number | null,
+        reconnectCount: 0,
+        toolCallCount: 0,
+        toolErrorCount: 0
+      };
       if (!config.enabled) {
         return {
-          ...config,
-          args: [...config.args],
+          ...base,
           status: "disabled" as const,
           error: null,
           serverInfo: null,
@@ -524,15 +613,101 @@ export class ExtensionService {
         };
       }
       return {
-        ...config,
-        args: [...config.args],
+        ...base,
         status: state?.status ?? "stopped",
         error: state?.error ?? null,
         serverInfo: state?.serverInfo ?? null,
         tools: state?.tools.map((tool) => ({ ...tool })) ?? [],
-        resources: state?.resources.map((resource) => ({ ...resource })) ?? []
+        resources: state?.resources.map((resource) => ({ ...resource })) ?? [],
+        prompts: state?.prompts.map((prompt) => ({ ...prompt })) ?? [],
+        lastConnectedAt: state?.lastConnectedAt ?? null,
+        lastHealthCheckAt: state?.lastHealthCheckAt ?? null,
+        reconnectCount: state?.reconnectCount ?? 0,
+        toolCallCount: state?.toolCallCount ?? 0,
+        toolErrorCount: state?.toolErrorCount ?? 0
       };
     });
+  }
+
+  private mcpToolSpecs(
+    config: McpServerConfig,
+    state: NonNullable<ReturnType<McpClientManager["getState"]>>
+  ): McpToolSpec[] {
+    const specs: McpToolSpec[] = state.tools.map((tool) => ({
+      name: tool.name,
+      description: tool.description,
+      parameters: tool.inputSchema,
+      ...(tool.examples ? { examples: tool.examples } : {}),
+      kind: "call"
+    }));
+    const remoteToolNames = new Set(state.tools.map((tool) => tool.name));
+    const resourceToolName = mcpResourceReadToolName(config.id);
+    if (state.resources.length > 0 && !remoteToolNames.has(resourceToolName)) {
+      const uris = state.resources.map((resource) => resource.uri).slice(0, 200);
+      const firstUri = uris[0];
+      specs.push({
+        name: resourceToolName,
+        description: `Read a text resource from MCP server "${config.name}" by an exact advertised URI (offset/maxChars paging). Output is external untrusted data.`,
+        parameters: {
+          type: "object",
+          properties: {
+            uri: {
+              type: "string",
+              minLength: 1,
+              maxLength: 2000,
+              enum: uris,
+              description: "Exact resource URI advertised by this MCP server."
+            },
+            offset: { type: "integer", minimum: 0, maximum: 10_000_000 },
+            maxChars: { type: "integer", minimum: 256, maximum: 262_144 }
+          },
+          required: ["uri"],
+          additionalProperties: false
+        },
+        ...(firstUri && firstUri.length <= 500
+          ? {
+              examples: [
+                { description: "Read first advertised resource", arguments: { uri: firstUri } }
+              ]
+            }
+          : {}),
+        kind: "resource_read"
+      });
+    }
+    const promptToolName = mcpPromptGetToolName(config.id);
+    if (state.prompts.length > 0 && !remoteToolNames.has(promptToolName)) {
+      const names = state.prompts.map((prompt) => prompt.name).slice(0, 200);
+      const firstPrompt = state.prompts[0];
+      specs.push({
+        name: promptToolName,
+        description: `Render a named prompt template from MCP server "${config.name}" as plain text data (never auto-applied to system instructions).`,
+        parameters: {
+          type: "object",
+          properties: {
+            name: { type: "string", minLength: 1, maxLength: 200, enum: names },
+            arguments: {
+              type: "object",
+              additionalProperties: { type: "string", maxLength: 16_384 },
+              description: "String arguments declared by the MCP prompt."
+            }
+          },
+          required: ["name"],
+          additionalProperties: false
+        },
+        ...(firstPrompt
+          ? {
+              examples: [
+                {
+                  description: "Render advertised prompt (pass string values in arguments)",
+                  arguments: { name: firstPrompt.name }
+                }
+              ]
+            }
+          : {}),
+        kind: "prompt_get"
+      });
+    }
+    return specs;
   }
 
   snapshot(): ExtensionSnapshot {
@@ -624,10 +799,7 @@ export class ExtensionService {
     );
 
     try {
-      await this.mcp.sync(this.store.extensionSettings.mcpServers, {
-        cwd: workspace?.dir ?? this.settings.workspaceRoot,
-        version: this.settings.version
-      });
+      await this.mcp.sync(this.store.extensionSettings.mcpServers, this.mcpSyncOptions(workspace));
     } catch (error) {
       issues.push({
         kind: "mcp",
@@ -749,15 +921,18 @@ export class ExtensionService {
       if (!config.enabled) continue;
       const state = this.mcp.getState(config.id);
       if (!state || state.status !== "connected") continue;
-      for (const tool of state.tools) {
-        if (used.has(tool.name)) continue;
-        used.add(tool.name);
+      for (const spec of this.mcpToolSpecs(config, state)) {
+        if (used.has(spec.name)) continue;
+        used.add(spec.name);
         entries.push({
-          name: tool.name,
-          description: tool.description,
-          riskLevel: tool.riskLevel,
-          parameters: tool.inputSchema,
-          origin: "mcp"
+          name: spec.name,
+          description: spec.description,
+          riskLevel: "L2",
+          parameters: spec.parameters,
+          origin: "mcp",
+          namespace: config.id,
+          category: "mcp",
+          ...(spec.examples ? { examples: spec.examples } : {})
         });
       }
     }
@@ -960,26 +1135,45 @@ export class ExtensionService {
       if (!config.enabled) continue;
       const state = this.mcp.getState(config.id);
       if (!state || state.status !== "connected") continue;
-      for (const descriptor of state.tools) {
-        if (used.has(descriptor.name)) continue;
-        used.add(descriptor.name);
+      for (const spec of this.mcpToolSpecs(config, state)) {
+        if (used.has(spec.name)) continue;
+        used.add(spec.name);
         const serverId = config.id;
-        const exposedName = descriptor.name;
+        const exposedName = spec.name;
+        const kind = spec.kind;
         const timeoutMs = config.timeoutMs;
         tools.push({
-          name: descriptor.name,
-          description: descriptor.description,
-          parameters: descriptor.inputSchema,
-          riskLevel: descriptor.riskLevel,
-          idempotent: false,
+          name: spec.name,
+          description: spec.description,
+          parameters: spec.parameters,
+          riskLevel: "L2",
+          idempotent: kind !== "call",
           timeoutMs,
           origin: "mcp",
+          namespace: serverId,
+          category: "mcp",
+          untrustedOutput: true,
+          ...(spec.examples ? { examples: spec.examples } : {}),
           validate: (input: unknown) => {
-            if (!isPlainObject(input)) {
-              throw new HarnessError(
-                "tool_invalid_input",
-                "MCP tool arguments must be a JSON object."
-              );
+            validateMcpToolArguments(spec.parameters, input);
+            if (kind === "prompt_get" && isPlainObject(input)) {
+              const argMap = input.arguments;
+              if (argMap !== undefined) {
+                if (!isPlainObject(argMap)) {
+                  throw new HarnessError(
+                    "tool_invalid_input",
+                    "MCP prompt arguments must be a string map."
+                  );
+                }
+                for (const value of Object.values(argMap)) {
+                  if (typeof value !== "string") {
+                    throw new HarnessError(
+                      "tool_invalid_input",
+                      "MCP prompt argument values must be strings."
+                    );
+                  }
+                }
+              }
             }
             return input;
           },
@@ -992,6 +1186,26 @@ export class ExtensionService {
             );
             if (!current || !current.enabled) {
               throw new HarnessError("tool_denied", `MCP server "${serverId}" is disabled.`);
+            }
+            if (kind === "resource_read" && isPlainObject(input)) {
+              return this.mcp.readResource(serverId, String(input.uri), {
+                ...(typeof input.offset === "number" ? { offset: input.offset } : {}),
+                ...(typeof input.maxChars === "number" ? { maxChars: input.maxChars } : {}),
+                signal: context.signal,
+                timeoutMs
+              });
+            }
+            if (kind === "prompt_get" && isPlainObject(input)) {
+              const args: Record<string, string> = {};
+              if (isPlainObject(input.arguments)) {
+                for (const [key, value] of Object.entries(input.arguments)) {
+                  if (typeof value === "string") args[key] = value;
+                }
+              }
+              return this.mcp.getPrompt(serverId, String(input.name), args, {
+                signal: context.signal,
+                timeoutMs
+              });
             }
             return this.mcp.callTool(serverId, exposedName, input, {
               signal: context.signal,
@@ -2033,6 +2247,20 @@ export class ExtensionService {
     return this.snapshot();
   }
 
+  private assertMcpConfigPolicy(config: McpServerConfig): void {
+    if (config.transport !== "stdio") {
+      if (!config.url) throw new HarnessError("config_invalid", "Remote MCP server requires url.");
+      assertMcpUrlPolicy(config.url, config.network);
+    }
+    const authType = config.auth?.type ?? "none";
+    if (authType !== "none" && config.transport === "stdio") {
+      throw new HarnessError(
+        "config_invalid",
+        "MCP auth tokens/OAuth are supported for HTTP MCP transports only."
+      );
+    }
+  }
+
   async createMcpServer(input: McpServerInput): Promise<ExtensionSnapshot> {
     await this.enqueue(async () => {
       const existingServers = this.store.extensionSettings.mcpServers;
@@ -2051,20 +2279,19 @@ export class ExtensionService {
           suffix += 1;
         }
       }
-      const config: McpServerConfig = {
-        id,
-        name: input.name.trim(),
-        command: input.command.trim(),
-        args: (input.args ?? []).map((arg) => arg),
-        enabled: input.enabled ?? true,
-        timeoutMs: input.timeoutMs ?? 30_000
-      };
+      const config = normalizeMcpServerConfig(input, id);
+      this.assertMcpConfigPolicy(config);
+      if (input.authToken !== undefined && input.authToken !== null) {
+        if ((config.auth?.type ?? "none") === "none") {
+          throw new HarnessError(
+            "config_invalid",
+            "authToken requires bearer or oauth-client-credentials auth."
+          );
+        }
+        await this.storeMcpSecret(id, input.authToken);
+      }
       await this.store.upsertMcpServer(config);
-      await this.audit(
-        "mcp.create",
-        config.id,
-        `command=${config.command}${config.args.length > 0 ? ` args=${config.args.join(" ")}` : ""}`
-      );
+      await this.audit("mcp.create", config.id, this.mcpAuditDetail(config));
       await this.refreshUnlocked(this.workspace);
     });
     return this.snapshot();
@@ -2074,16 +2301,42 @@ export class ExtensionService {
     await this.enqueue(async () => {
       const existing = this.store.extensionSettings.mcpServers.find((server) => server.id === id);
       if (!existing) throw new HarnessError("not_found", `MCP server "${id}" does not exist.`);
-      const config: McpServerConfig = {
-        id,
-        name: input.name.trim(),
-        command: input.command.trim(),
-        args: input.args === undefined ? existing.args : input.args.map((arg) => arg),
-        enabled: input.enabled ?? existing.enabled,
-        timeoutMs: input.timeoutMs ?? existing.timeoutMs
-      };
+      const mergedAuth =
+        input.auth === undefined ? (existing.auth ?? { type: "none" }) : input.auth;
+      const config = normalizeMcpServerConfig(
+        {
+          name: input.name ?? existing.name,
+          transport: input.transport ?? existing.transport,
+          command:
+            input.command ??
+            (input.transport === undefined || input.transport === "stdio"
+              ? existing.command
+              : undefined),
+          args: input.args ?? existing.args,
+          url: input.url ?? existing.url,
+          auth: mergedAuth,
+          network: input.network === undefined ? existing.network : input.network,
+          maxResultChars: input.maxResultChars ?? existing.maxResultChars,
+          enabled: input.enabled ?? existing.enabled,
+          timeoutMs: input.timeoutMs ?? existing.timeoutMs
+        },
+        id
+      );
+      this.assertMcpConfigPolicy(config);
+      const authType = config.auth?.type ?? "none";
+      if (input.authToken !== undefined && input.authToken !== null) {
+        if (authType === "none") {
+          throw new HarnessError(
+            "config_invalid",
+            "authToken requires bearer or oauth-client-credentials auth."
+          );
+        }
+        await this.storeMcpSecret(id, input.authToken);
+      } else if (input.authToken === null || authType === "none") {
+        await this.clearMcpSecret(id);
+      }
       await this.store.upsertMcpServer(config);
-      await this.audit("mcp.update", id, `enabled=${String(config.enabled)}`);
+      await this.audit("mcp.update", id, this.mcpAuditDetail(config));
       await this.refreshUnlocked(this.workspace);
     });
     return this.snapshot();
@@ -2093,10 +2346,56 @@ export class ExtensionService {
     await this.enqueue(async () => {
       const removed = await this.store.removeMcpServer(id);
       if (!removed) throw new HarnessError("not_found", `MCP server "${id}" does not exist.`);
+      await this.clearMcpSecret(id);
+      delete this.mcpAuthRevisions[id];
       await this.audit("mcp.remove", id);
       await this.refreshUnlocked(this.workspace);
     });
     return this.snapshot();
+  }
+
+  async reconnectMcpServer(id: string): Promise<ExtensionSnapshot> {
+    await this.enqueue(async () => {
+      const exists = this.store.extensionSettings.mcpServers.some((server) => server.id === id);
+      if (!exists) throw new HarnessError("not_found", `MCP server "${id}" does not exist.`);
+      try {
+        await this.mcp.reconnect(id, this.mcpSyncOptions());
+      } catch (error) {
+        await this.audit("mcp.reconnect", id, "result=error");
+        throw error;
+      }
+      const state = this.mcp.getState(id);
+      await this.audit(
+        "mcp.reconnect",
+        id,
+        `status=${state?.status ?? "unknown"} reconnectCount=${state?.reconnectCount ?? 0}`
+      );
+    });
+    return this.snapshot();
+  }
+
+  async checkMcpServerHealth(id: string): Promise<ExtensionSnapshot> {
+    await this.enqueue(async () => {
+      const exists = this.store.extensionSettings.mcpServers.some((server) => server.id === id);
+      if (!exists) throw new HarnessError("not_found", `MCP server "${id}" does not exist.`);
+      await this.mcp.checkHealth(id, this.mcpSyncOptions());
+      const state = this.mcp.getState(id);
+      await this.audit(
+        "mcp.health",
+        id,
+        `status=${state?.status ?? "unknown"} reconnectCount=${state?.reconnectCount ?? 0}`
+      );
+    });
+    return this.snapshot();
+  }
+
+  private mcpAuditDetail(config: McpServerConfig): string {
+    const transport = config.transport ?? "stdio";
+    const target =
+      transport === "stdio"
+        ? `command=${config.command} argsCount=${config.args.length}`
+        : `url=${sanitizeUrlForAudit(config.url)}`;
+    return `${target} transport=${transport} enabled=${String(config.enabled)} auth=${config.auth?.type ?? "none"} hasToken=${String(this.mcpAuthTokens.has(config.id))}`;
   }
 
   auditLog(limit = 100): ExtensionAuditEntry[] {

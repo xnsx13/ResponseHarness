@@ -118,6 +118,12 @@ export interface RegisteredTool {
   readonly namespace?: string;
   readonly category?: string;
   readonly examples?: ToolExample[];
+  /**
+   * Marks tool output as untrusted external data (e.g. remote MCP servers).
+   * The agent labels tool messages accordingly; it never grants instructions
+   * or permission changes any extra authority.
+   */
+  readonly untrustedOutput?: boolean;
   /** Validates raw model arguments; throws a HarnessError with code tool_invalid_input. */
   validate(input: unknown): unknown;
   execute(input: unknown, context: ToolContext): Promise<ToolExecutionResult>;

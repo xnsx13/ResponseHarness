@@ -230,6 +230,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   const extensions = new ExtensionService({
     settings,
     store,
+    keys,
     builtinTools: () => config.builtinToolCatalogEntries(),
     ...(options.homeDir === undefined ? {} : { homeDir: options.homeDir })
   });
@@ -540,12 +541,42 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   });
 
   app.put("/api/v1/extensions/mcp/:id", async (request) => {
-    const body = parseBody(mcpServerUpdateSchema, request.body);
-    return extensions.updateMcpServer(param(request, "id"), body);
+    const id = param(request, "id");
+    const rawBody =
+      request.body !== null && typeof request.body === "object"
+        ? (request.body as Record<string, unknown>)
+        : request.body;
+    const existing = store.extensionSettings.mcpServers.find((server) => server.id === id);
+    let candidate = rawBody;
+    if (existing && rawBody !== null && typeof rawBody === "object") {
+      const b = rawBody as Record<string, unknown>;
+      const transport =
+        typeof b.transport === "string" ? b.transport : (existing.transport ?? "stdio");
+      candidate = {
+        ...b,
+        ...(b.transport === undefined ? { transport } : {}),
+        ...(b.command === undefined && transport === "stdio" && existing.command !== undefined
+          ? { command: existing.command }
+          : {}),
+        ...(b.url === undefined && transport !== "stdio" && existing.url !== undefined
+          ? { url: existing.url }
+          : {})
+      };
+    }
+    const body = parseBody(mcpServerUpdateSchema, candidate);
+    return extensions.updateMcpServer(id, body);
   });
 
   app.delete("/api/v1/extensions/mcp/:id", async (request) =>
     extensions.removeMcpServer(param(request, "id"))
+  );
+
+  app.post("/api/v1/extensions/mcp/:id/reconnect", async (request) =>
+    extensions.reconnectMcpServer(param(request, "id"))
+  );
+
+  app.post("/api/v1/extensions/mcp/:id/health", async (request) =>
+    extensions.checkMcpServerHealth(param(request, "id"))
   );
 
   /* Workspaces, files and git */
