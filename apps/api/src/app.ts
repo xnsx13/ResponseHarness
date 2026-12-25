@@ -165,6 +165,27 @@ function queryValue(request: FastifyRequest, name: string): string | undefined {
   return (request.query as Record<string, string | undefined>)[name];
 }
 
+const toolCatalogQuerySchema = z
+  .object({
+    query: z.string().max(100).optional(),
+    origin: z.enum(["builtin", "skill", "plugin", "mcp"]).optional(),
+    riskLevel: z.enum(["L0", "L1", "L2", "L3", "L4", "L5"]).optional(),
+    category: z.string().min(1).max(64).optional(),
+    limit: z.coerce.number().int().min(1).max(50).optional(),
+    offset: z.coerce.number().int().min(0).max(1000).optional()
+  })
+  .strict();
+
+function parseToolCatalogQuery(request: FastifyRequest) {
+  const parsed = toolCatalogQuerySchema.safeParse(request.query ?? {});
+  if (!parsed.success) {
+    throw new HarnessError("invalid_request", "Invalid tool catalog query.", {
+      details: { issues: parsed.error.issues }
+    });
+  }
+  return parsed.data;
+}
+
 function clampBudget(base: AgentBudget, options: TaskOptions | undefined): AgentBudget {
   const clamp = (requested: number | undefined, max: number): number =>
     requested === undefined ? max : Math.min(Math.max(1, Math.floor(requested)), max);
@@ -408,6 +429,9 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   });
 
   app.get("/api/v1/config/tools", async () => ({ tools: config.toolViewsForApi() }));
+  app.get("/api/v1/config/tools/catalog", async (request) =>
+    config.searchToolCatalog(parseToolCatalogQuery(request))
+  );
   app.put("/api/v1/config/tools/:name", async (request) => {
     const body = parseBody(toolConfigInputSchema, request.body);
     return config.updateTool(param(request, "name"), body);

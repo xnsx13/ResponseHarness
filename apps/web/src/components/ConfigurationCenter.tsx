@@ -34,6 +34,7 @@ interface AgentForm {
   promptId: string;
   allTools: boolean;
   allowedTools: string[];
+  toolDiscovery: "all" | "dynamic";
   capabilities: string;
   enabled: boolean;
   isDefault: boolean;
@@ -62,6 +63,7 @@ const EMPTY_AGENT: AgentForm = {
   promptId: "",
   allTools: true,
   allowedTools: [],
+  toolDiscovery: "all",
   capabilities: "coding, tools",
   enabled: true,
   isDefault: false
@@ -101,6 +103,7 @@ function toAgentForm(agent: AgentConfig): AgentForm {
     promptId: agent.promptId ?? "",
     allTools: agent.allowedTools === null,
     allowedTools: agent.allowedTools ?? [],
+    toolDiscovery: agent.toolDiscovery ?? "all",
     capabilities: agent.capabilities.join(", "),
     enabled: agent.enabled,
     isDefault: agent.isDefault
@@ -384,6 +387,7 @@ function AgentSection({
         modelId: form.modelId || null,
         promptId: form.promptId || null,
         allowedTools: form.allTools ? null : form.allowedTools,
+        toolDiscovery: form.toolDiscovery,
         capabilities: form.capabilities
           .split(",")
           .map((value) => value.trim())
@@ -439,6 +443,7 @@ function AgentSection({
                 {snapshot.prompts.find((prompt) => prompt.id === agent.promptId)?.name ??
                   "默认 Prompt"}{" "}
                 · {agent.allowedTools === null ? "全部工具" : `${agent.allowedTools.length} 个工具`}
+                · {agent.toolDiscovery === "dynamic" ? "动态工具发现" : "全量工具定义"}
               </div>
             </div>
             <div className="model-actions">
@@ -513,6 +518,21 @@ function AgentSection({
               </select>
             </label>
           </div>
+          <label className="field">
+            <span>工具发现方式</span>
+            <select
+              value={form.toolDiscovery}
+              onChange={(event) =>
+                setForm({
+                  ...form,
+                  toolDiscovery: event.target.value === "dynamic" ? "dynamic" : "all"
+                })
+              }
+            >
+              <option value="all">全量工具定义（默认）</option>
+              <option value="dynamic">按需动态发现（仅先暴露 tool_search / tool_load）</option>
+            </select>
+          </label>
           <label className="field">
             <span>能力声明（逗号分隔）</span>
             <input

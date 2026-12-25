@@ -631,7 +631,9 @@ export class ExtensionService {
         description: pluginCommandToolDescription(active),
         riskLevel: "L0",
         parameters: PLUGIN_COMMAND_TOOL_PARAMETERS,
-        origin: "plugin"
+        origin: "plugin",
+        namespace: "plugin",
+        category: "plugin"
       });
       used.add("plugin_command");
     }
@@ -646,7 +648,9 @@ export class ExtensionService {
         description: pluginResourceToolDescription(active),
         riskLevel: "L0",
         parameters: PLUGIN_RESOURCE_TOOL_PARAMETERS,
-        origin: "plugin"
+        origin: "plugin",
+        namespace: "plugin",
+        category: "plugin"
       });
       used.add("plugin_resource");
     }
@@ -664,7 +668,10 @@ export class ExtensionService {
           description: tool.description,
           riskLevel: tool.riskLevel,
           parameters: target.parameters,
-          origin: "plugin"
+          origin: "plugin",
+          namespace: plugin.id,
+          ...(tool.category === undefined ? {} : { category: tool.category }),
+          ...(tool.examples === undefined ? {} : { examples: tool.examples })
         });
       }
     }
@@ -768,6 +775,8 @@ export class ExtensionService {
         riskLevel: "L0",
         idempotent: true,
         origin: "plugin",
+        namespace: "plugin",
+        category: "plugin",
         validate: (input: unknown) => parseToolInput(pluginCommandToolInputSchema, input),
         execute: async (input: unknown, context): Promise<ToolExecutionResult> => {
           if (context.signal.aborted) {
@@ -794,6 +803,8 @@ export class ExtensionService {
         riskLevel: "L0",
         idempotent: true,
         origin: "plugin",
+        namespace: "plugin",
+        category: "plugin",
         validate: (input: unknown) => parseToolInput(pluginResourceToolInputSchema, input),
         execute: async (input: unknown, context): Promise<ToolExecutionResult> => {
           if (context.signal.aborted) {
@@ -824,6 +835,9 @@ export class ExtensionService {
           riskLevel: contribution.riskLevel,
           idempotent: target.idempotent,
           origin: "plugin",
+          namespace: pluginId,
+          ...(contribution.category === undefined ? {} : { category: contribution.category }),
+          ...(contribution.examples === undefined ? {} : { examples: contribution.examples }),
           ...(target.timeoutMs === undefined ? {} : { timeoutMs: target.timeoutMs }),
           validate: (input: unknown) => target.validate(input),
           execute: async (input: unknown, context): Promise<ToolExecutionResult> => {

@@ -22,7 +22,13 @@ export const MAX_PLUGIN_MANIFEST_BYTES = 64 * 1024;
 export const MAX_PLUGIN_PROMPT_CHARS = 16_000;
 export const MAX_PLUGIN_COMMAND_CHARS = 16_000;
 export const MAX_PLUGIN_RESOURCE_CHARS = 24_000;
-const RESERVED_TOOL_NAMES = new Set(["skill", "plugin_command", "plugin_resource"]);
+const RESERVED_TOOL_NAMES = new Set([
+  "skill",
+  "plugin_command",
+  "plugin_resource",
+  "tool_search",
+  "tool_load"
+]);
 
 export interface BuiltinToolInfo {
   name: string;
@@ -382,12 +388,32 @@ async function validateManifest(
         message: `Tool "${tool.name}" risk ${tool.riskLevel} cannot be lower than ${target.name} (${target.riskLevel}).`
       };
     }
+    if (tool.examples && JSON.stringify(tool.examples).length > 2_000) {
+      return { ok: false, message: `Tool "${tool.name}" examples exceed 2000 characters.` };
+    }
     const riskLevel = tool.riskLevel ?? target.riskLevel;
     resolvedTools.push({
       name: tool.name,
       description: tool.description ?? target.description,
       extends: target.name,
-      riskLevel
+      riskLevel,
+      ...(tool.category === undefined ? {} : { category: tool.category }),
+      ...(tool.examples === undefined
+        ? {}
+        : {
+            examples: tool.examples.map((example) => ({
+              ...(example.description === undefined ? {} : { description: example.description }),
+              arguments: {
+                ...example.arguments,
+                ...Object.fromEntries(
+                  Object.entries(example.arguments).map(([key, value]) => [
+                    key,
+                    Array.isArray(value) ? [...value] : value
+                  ])
+                )
+              }
+            }))
+          })
     });
   }
 

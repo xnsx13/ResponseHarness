@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { RiskLevel } from "./types.js";
+import type { RiskLevel, ToolExample } from "./types.js";
 
 /**
  * Stage 3 extension contracts (route B). Skills are content discovered from
@@ -64,6 +64,8 @@ export interface PluginToolContribution {
   description: string;
   extends: string;
   riskLevel: RiskLevel;
+  category?: string;
+  examples?: ToolExample[];
 }
 
 export interface PluginCommandContribution {
@@ -331,6 +333,22 @@ export const pluginConfigFieldSchema = z
   })
   .strict();
 
+const pluginToolExampleSchema = z
+  .object({
+    description: z.string().trim().min(1).max(200).optional(),
+    arguments: z
+      .record(
+        z.union([
+          z.string().max(500),
+          z.number(),
+          z.boolean(),
+          z.array(z.string().max(200)).max(20)
+        ])
+      )
+      .refine((value) => Object.keys(value).length <= 10, "At most 10 example arguments.")
+  })
+  .strict();
+
 export const pluginManifestSchema = z
   .object({
     schemaVersion: z.literal(1),
@@ -370,7 +388,15 @@ export const pluginManifestSchema = z
                 toolNamePattern,
                 "Tool target must use lowercase letters, digits, '_' or '-'."
               ),
-            riskLevel: z.enum(["L0", "L1", "L2", "L3", "L4", "L5"]).optional()
+            riskLevel: z.enum(["L0", "L1", "L2", "L3", "L4", "L5"]).optional(),
+            category: z
+              .string()
+              .regex(
+                /^[a-z][a-z0-9_-]{0,31}$/,
+                "Tool category must use lowercase letters, digits, '_' or '-'."
+              )
+              .optional(),
+            examples: z.array(pluginToolExampleSchema).max(3).optional()
           })
           .strict()
       )

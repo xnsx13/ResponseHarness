@@ -24,15 +24,25 @@ export class ToolRegistry {
     return this.tools.has(name);
   }
 
-  definitions(): ToolDefinition[] {
-    return [...this.tools.values()].map((tool) => ({
-      type: "function",
-      function: {
-        name: tool.name,
-        description: tool.description,
-        parameters: tool.parameters
-      }
-    }));
+  definitions(activeNames?: ReadonlySet<string>): ToolDefinition[] {
+    return [...this.tools.values()]
+      .filter((tool) => activeNames === undefined || activeNames.has(tool.name))
+      .map((tool) => {
+        const examples =
+          tool.examples && tool.examples.length > 0
+            ? `\nExamples: ${tool.examples
+                .map((example) => JSON.stringify(example.arguments))
+                .join("; ")}`
+            : "";
+        return {
+          type: "function",
+          function: {
+            name: tool.name,
+            description: `${tool.description}${examples}`.slice(0, 2_000),
+            parameters: tool.parameters
+          }
+        };
+      });
   }
 
   names(): string[] {
