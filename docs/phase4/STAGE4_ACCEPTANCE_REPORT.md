@@ -36,7 +36,7 @@
 | 增补 | AR4 可选动态工具发现 | 已实现（阶段内增补） | Agent `toolDiscovery: "all"\|"dynamic"`（默认 `all` 兼容）；动态模式初始仅 `tool_search`/`tool_load`，目录为已配置且 allowlist 的注册表快照，按需加载/激活；加载工具仍走统一风险/配置禁用/审批；测试覆盖 allowlist 外拒绝与 L1 审批保留 |
 | 增补 | 技术参考纳入正式规划且不越级 | 保持 | AR1/AR2/AR5/AR6/AR7/AR8/AR9 及 AR3/AR4 MCP 延伸纳入 Stage 5–13 计划；本阶段仅实现 AR3/AR4 的 Stage 4 部分；不引用文章实验数据作为承诺；不新增阶段 |
 
-## 2. 验收测试清单（新增 14 项：`plugin-stage4` 10 项 + `agent-reference` 4 项）
+## 2. 验收测试清单（本分支累计新增 17 项：`plugin-stage4` 13 项 + `agent-reference` 4 项）
 
 文件：`tests/plugin-stage4.test.ts`
 
@@ -49,20 +49,23 @@
 7. `upgrades, requires re-enable on permission expansion, and rolls back across restart` — 升级配置保留；重启恢复归档状态；回滚恢复旧清单/配置/启用状态；权限扩张自动禁用与显式重新启用。
 8. `keeps the old version intact when an upgrade fails validation` — 非法 manifest、风险降低、不兼容版本、id 不匹配、同版本、缺少必填配置、写后验证失败注入；旧版本与文件完整恢复；`auto_rollback=true` 审计。
 9. `uninstalls project plugins immediately and protects user-level plugins` — 卸载立即停止运行中任务贡献并删除目录；用户级 Plugin 禁止修改/卸载；损坏项目 Plugin 可安全卸载；404 详情。
-10. `restricts Stage 4 plugin lifecycle writes to loopback clients` — 新写路由（安装/配置/升级/回滚/卸载）远端地址与伪造转发头均 403 `config_forbidden`。
+10. `keeps running plugin calls bound to the task workspace across API refreshes` — 省略 workspace 的详情读取不清空上下文；并发 API 切换全局刷新工作区后，运行中任务的 `plugin_command` 仍在任务自身 workspace 扫描并成功执行。
+11. `auto-disables enabled plugins whose on-disk manifest expands permissions` — 直接修改已启用插件的 `plugin.json` 新增权限立即触发自动禁用、阻断 `plugin_command` 并写审计，显式重新启用后恢复。
+12. `keeps the plugin disabled when restoring the old manifest also fails during upgrade rollback` — 权限扩张升级写入后失败且旧清单恢复也写入失败时，保持禁用、不残留扩张贡献可用状态，返回如实失败说明并审计 `rollback_failed:`。
+13. `restricts Stage 4 plugin lifecycle writes to loopback clients` — 新写路由（安装/配置/升级/回滚/卸载）远端地址与伪造转发头均 403 `config_forbidden`。
 
 文件：`tests/agent-reference.test.ts`（Anthropic Agent Engineering 参考增补）
 
-11. `exposes categories, namespaces and examples in definitions and discovery output` — 定义示例与活跃集过滤、目录摘要不含完整 Schema、按需加载示例与未知工具拒绝、每任务索引快照/重建失效。
-12. `lists compact summaries and validates plugin tool metadata` — 非法 `category`/超限 `examples` 拒绝、目录摘要/分页/无 Schema、配置视图元数据、非法查询拒绝。
-13. `starts with discovery tools, loads schemas/examples on demand, and keeps approval` — 动态模式首轮仅暴露 `tool_search`/`tool_load`，检索→加载→调用，模型描述含示例，L1 工具仍审批并真实执行成功。
-14. `denies unloaded tools and excludes allowlisted-out tools from the discovery catalog` — 未加载工具拒绝、allowlist 外工具目录不可见且无法加载、无文件副作用。
+14. `exposes categories, namespaces and examples in definitions and discovery output` — 定义示例与活跃集过滤、目录摘要不含完整 Schema、按需加载示例与未知工具拒绝、每任务索引快照/重建失效。
+15. `lists compact summaries and validates plugin tool metadata` — 非法 `category`/超限 `examples` 拒绝、目录摘要/分页/无 Schema、配置视图元数据、非法查询拒绝。
+16. `starts with discovery tools, loads schemas/examples on demand, and keeps approval` — 动态模式首轮仅暴露 `tool_search`/`tool_load`，检索→加载→调用，模型描述含示例，L1 工具仍审批并真实执行成功。
+17. `denies unloaded tools and excludes allowlisted-out tools from the discovery catalog` — 未加载工具拒绝、allowlist 外工具目录不可见且无法加载、无文件副作用。
 
 ## 3. 本地验证结果
 
 | 命令 | 结果 |
 | --- | --- |
-| `pnpm test` | 18 个测试文件 288 项：287 通过、1 跳过（原有 16 文件 274 项 + `plugin-stage4` 10 项 + `agent-reference` 4 项） |
+| `pnpm test` | 18 个测试文件 291 项：290 通过、1 跳过（原有 16 文件 274 项 + `plugin-stage4` 13 项 + `agent-reference` 4 项） |
 | `pnpm typecheck` | 通过 |
 | `pnpm format:check` | 通过（Prettier 全匹配） |
 | `pnpm build` | 通过（Vite 生产构建） |
@@ -81,8 +84,9 @@
 
 - 审批与风险只增：原有 Stage 1/2/3 安全测试全部通过；升级降风险拒绝测试通过；新增通用工具与现有工具一样进入 Tool 配置/Agent allowlist/审批。
 - 回环写保护：所有 `/api/v1/extensions/**` 写操作（含新接口）按路由模板匹配并拒绝非回环地址/伪造转发头。
+- 工作区绑定：生命周期 workspace 在同一串行队列内刷新与执行；运行中插件工具/命令/资源闭包绑定任务自身 workspaceDir；回滚恢复旧清单失败时先恢复文件再恢复启用标志、失败保持禁用。
 - 路径防护：生命周期写入/删除仅限当前工作区 `.agents/plugins` 直接子目录；拒绝符号链接、非目录、非普通 `plugin.json`；manifest 原子写入并具备失败清理/恢复。
-- 默认禁用与显式启用：发现/安装默认禁用；权限扩张自动禁用；卸载前先禁用；未启用零 Prompt/工具/命令/资源贡献。
+- 默认禁用与显式启用：发现/安装默认禁用；权限扩张自动禁用（含绕过升级 API 直接编辑已启用 `plugin.json` 扩张权限时按持久化 `approvedPermissions` 基线自动禁用）；卸载前先禁用；未启用零 Prompt/工具/命令/资源贡献。
 - 敏感信息：未读取/写入任何密钥；审计经脱敏且不记录配置值正文；未破坏 Stage 3 审计历史。
 - 动态发现：目录只基于已配置且 allowlist 的注册表快照；搜索摘要不含完整 Schema；目录外加载 `tool_denied`；运行时仅合并发现工具名不扩大原 allowlist；加载工具仍受配置禁用、风险与审批约束（测试覆盖）；默认 `all` 不回归。
 

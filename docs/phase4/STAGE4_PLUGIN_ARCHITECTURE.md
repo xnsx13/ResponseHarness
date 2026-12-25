@@ -71,7 +71,8 @@ Stage 4 在 Stage 3 的声明式 Plugin 基础上增强 Manifest、生命周期�
 ### 3.2 启用 / 禁用
 
 - 启用前重新扫描并校验 manifest、权限、工具风险底线、必填配置；失败写 `plugin.enable_failed` 并保持禁用；成功写 `plugin.enable` 并更新状态 `lastOperation: "enable"`。
-- 禁用写 `plugin.disable` 并立即将启用标志置为 `false`；运行中的任务在下一次模型/工具调用时通过动态检查（重新扫描 + 读取启用标志/配置）立即失效。
+- 禁用写 `plugin.disable` 并立即将启用标志置为 `false`；运行中的任务在下一次模型/工具调用时通过动态检查（按任务绑定的 workspaceDir 重新扫描 + 读取启用标志/权限基线/配置）立即失效。
+- 显式启用时在 `pluginStates[id].approvedPermissions` 持久化已批准权限集合；扫描刷新、`activePluginEntries` 与动态调用均比对当前 manifest 权限，超出批准基线（包括绕过 API 直接编辑 `plugin.json`）立即自动禁用、写审计并阻断贡献，直至用户显式重新启用。
 - 所有操作写完整审计；重启后从 `store.json` 恢复启用状态、配置与生命周期状态。
 
 ### 3.3 升级（Upgrade）与自动回滚
@@ -80,7 +81,7 @@ Stage 4 在 Stage 3 的声明式 Plugin 基础上增强 Manifest、生命周期�
 - 校验新 manifest 与 id 匹配、版本不同、兼容性、模板/配置 Schema、保留工具名、权限与风险底线；与当前版本比较，拒绝任何已有别名风险降低。
 - 若当前已启用，新配置 Schema 必须能用现有值 + 默认值解析；否则拒绝升级并保持旧版本。
 - 归档旧 manifest 原文本/对象与配置到 `pluginStates[id].previous`；原子写入新 manifest 并刷新校验。
-- 任何写入/刷新失败：恢复旧 manifest 原文、恢复启用标志/配置/状态，写 `plugin.upgrade_failed`（含 `auto_rollback=true`）并返回 `config_invalid`；旧版本继续生效。
+- 任何写入/刷新失败：先恢复旧 manifest 原文并刷新验证，再恢复状态/配置与启用标志；若旧 manifest 恢复写入也失败，则强制保持插件禁用，写 `plugin.upgrade_failed`（`auto_rollback=true`、`rollback_failed:`）并返回明确的自动回滚失败错误（不虚报已回滚）。生命周期方法接收显式 workspace 参数并在同一串行队列闭包内完成刷新与读写，不在队列外预刷新共享上下文。
 - 升级成功写 `plugin.upgrade`；若新权限集合包含旧版本没有的权限（权限扩张），立即禁用该插件并写 `plugin.disable`，要求用户显式重新启用；否则保持原有启用状态并保留配置。
 - 配置新增可选默认值时继续通过默认值解析；必要必填项缺失在启用阶段会给出配置诊断。
 

@@ -1049,6 +1049,158 @@ describe("Stage 4 plugin lifecycle", () => {
     await app.close();
   });
 
+  it("keeps running plugin calls bound to the task workspace across API refreshes", async () => {
+    await fs.mkdir(path.join(root, "other"), { recursive: true });
+    await writePlugin("bindp", {
+      schemaVersion: 1,
+      id: "bindp",
+      name: "Bound Plugin",
+      version: "1.0.0",
+      permissions: ["command:provide"],
+      commands: [{ name: "greet", template: "DEMO_BOUND" }]
+    });
+    let app!: App;
+    const provider = scriptedProvider(async (_request, index) => {
+      if (index === 0) {
+        const refreshed = await app.inject({
+          method: "GET",
+          url: "/api/v1/extensions?workspace=other"
+        });
+        expect(refreshed.statusCode).toBe(200);
+        expect(refreshed.json().workspaceId).toBe("other");
+        return assistantToolCalls([toolCall("bind-1", "plugin_command", { name: "bindp:greet" })]);
+      }
+      return assistantText("done");
+    });
+    app = await makeApp({ HARNESS_TOOL_POLICY: "allow" }, () => provider);
+
+    await getExtensions(app);
+    const implicitWorkspaceDetail = await app.inject({
+      method: "GET",
+      url: "/api/v1/extensions/plugins/bindp"
+    });
+    expect(implicitWorkspaceDetail.statusCode).toBe(200);
+    expect((await setPlugin(app, "bindp", true)).statusCode).toBe(200);
+
+    const taskId = await createTask(app);
+    const finished = await waitForFinish(app, taskId);
+    expect(finished.state).toBe("completed");
+    const record = toolRecords(finished)[0];
+    expect(record?.status).toBe("success");
+    expect(JSON.stringify(record)).toContain("DEMO_BOUND");
+    await app.close();
+  });
+
+  it("auto-disables enabled plugins whose on-disk manifest expands permissions", async () => {
+    await writePlugin("drift", {
+      schemaVersion: 1,
+      id: "drift",
+      name: "Drift Plugin",
+      version: "1.0.0",
+      permissions: ["prompt:append"],
+      prompts: [{ id: "p", text: "BASE_DRIFT" }]
+    });
+    const app = await makeApp();
+    expect((await getExtensions(app)).plugins.find((p) => p.id === "drift")?.enabled).toBe(false);
+    expect((await setPlugin(app, "drift", true)).statusCode).toBe(200);
+
+    await writePlugin("drift", {
+      schemaVersion: 1,
+      id: "drift",
+      name: "Drift Plugin",
+      version: "1.1.0",
+      permissions: ["prompt:append", "command:provide"],
+      prompts: [{ id: "p", text: "BASE_DRIFT" }],
+      commands: [{ name: "extra", template: "EXPANDED" }]
+    });
+    const afterEdit = await getExtensions(app);
+    expect(afterEdit.plugins.find((p) => p.id === "drift")).toMatchObject({
+      version: "1.1.0",
+      enabled: false,
+      status: "disabled"
+    });
+    expect((await configTools(app)).some((tool) => tool.name === "plugin_command")).toBe(false);
+    const audit = await auditEntries(app);
+    expect(
+      audit.some(
+        (entry) =>
+          entry.action === "plugin.disable" &&
+          entry.target === "drift" &&
+          entry.detail?.includes("unapproved manifest permission expansion")
+      )
+    ).toBe(true);
+
+    const reenabled = await setPlugin(app, "drift", true);
+    expect(reenabled.statusCode).toBe(200);
+    expect(reenabled.json().plugins.find((p: { id: string }) => p.id === "drift").enabled).toBe(
+      true
+    );
+    expect((await configTools(app)).some((tool) => tool.name === "plugin_command")).toBe(true);
+    await app.close();
+  });
+
+  it("keeps the plugin disabled when restoring the old manifest also fails during upgrade rollback", async () => {
+    const v1 = {
+      schemaVersion: 1,
+      id: "rbfail",
+      name: "Rollback Failure Plugin",
+      version: "1.0.0",
+      permissions: ["prompt:append"],
+      prompts: [{ id: "p", text: "RB_V1" }]
+    };
+    await writePlugin("rbfail", v1);
+    const app = await makeApp();
+    await getExtensions(app);
+    expect((await setPlugin(app, "rbfail", true)).statusCode).toBe(200);
+    const manifestPath = path.join(root, "demo", ".agents", "plugins", "rbfail", "plugin.json");
+
+    const originalRename = fs.rename.bind(fs);
+    let upgradeWriteDone = false;
+    const renameSpy = vi.spyOn(fs, "rename").mockImplementation(async (from, to) => {
+      if (String(to).endsWith("plugin.json")) {
+        if (!upgradeWriteDone) {
+          upgradeWriteDone = true;
+          await originalRename(from, to);
+          throw new Error("simulated upgrade post-write failure");
+        }
+        throw new Error("simulated restore write failure");
+      }
+      return originalRename(from, to);
+    });
+    try {
+      const response = await upgradePlugin(app, "rbfail", {
+        ...v1,
+        version: "2.0.0",
+        permissions: ["prompt:append", "command:provide"],
+        commands: [{ name: "extra", template: "EXPANDED" }]
+      });
+      expect(response.statusCode).toBe(400);
+      expect(response.json().error.message).toMatch(/automatic rollback failed/);
+      expect(response.json().error.message).toMatch(/kept disabled/);
+      expect(response.json().error.message).not.toMatch(/was rolled back/);
+    } finally {
+      renameSpy.mockRestore();
+    }
+
+    expect(JSON.parse(await fs.readFile(manifestPath, "utf8")).version).toBe("2.0.0");
+    const snapshot = await getExtensions(app);
+    expect(snapshot.plugins.find((p) => p.id === "rbfail")).toMatchObject({
+      version: "2.0.0",
+      enabled: false,
+      status: "disabled"
+    });
+    expect((await configTools(app)).some((tool) => tool.name === "plugin_command")).toBe(false);
+    expect(
+      (await auditEntries(app)).some(
+        (entry) =>
+          entry.action === "plugin.upgrade_failed" &&
+          entry.target === "rbfail" &&
+          entry.detail?.includes("rollback_failed:")
+      )
+    ).toBe(true);
+    await app.close();
+  });
+
   it("restricts Stage 4 plugin lifecycle writes to loopback clients", async () => {
     const app = await makeApp();
     const requests = [

@@ -127,7 +127,7 @@
 - 目录检索：`GET /api/v1/config/tools/catalog?query=&origin=&riskLevel=&category=&limit=&offset=` 返回紧凑摘要、摘要截断 200 字符、分页与 `nextOffset`，不返回完整参数 Schema；扩展贡献实时读取，启用/禁用即时反映。
 - 可选动态发现：`AgentConfig.toolDiscovery`（`"all"` 默认 / `"dynamic"`）；动态模式初始仅向模型暴露 `tool_search` 与 `tool_load`（L0），目录基于已应用 Tool 配置与 allowlist 的注册表快照，每任务独立缓存；`tool_load` 返回完整 Schema/示例并只激活目录内工具；Agent 仍执行 allowedTools、统一 Instrument 与审批检查；`apps/api/src/runtime/tool-executor.ts` 归一化 `activateTools`。
 - 配置中心/UI：Agent 表单新增工具发现方式选择；配置列表显示当前方式；既有 Agent 默认 `all` 行为不变。
-- 测试：新增 `tests/agent-reference.test.ts` 4 项（元数据/定义/发现快照、目录 API 与非法清单、动态加载与 L1 审批保留、未加载/allowlist 外拒绝）；本地全量 18 文件 288 项（287 通过 / 1 跳过）。
+- 测试：新增 `tests/agent-reference.test.ts` 4 项（元数据/定义/发现快照、目录 API 与非法清单、动态加载与 L1 审批保留、未加载/allowlist 外拒绝）；本地全量 18 文件 291 项（290 通过 / 1 跳过，含 Stage 4 交叉审查新增 3 项安全回归）。
 - 未包含（留待后续阶段，不越级实现）：AR1/AR2/AR5/AR6/AR7 的 Stage 6–9 实现、AR8/AR9 Stage 13 评估与差分体系、Stage 5 MCP 远程与资源读取。
 
 ## 7. 维护规则

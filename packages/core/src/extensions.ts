@@ -111,6 +111,8 @@ export interface PluginStateRecord {
   installedVersion?: string;
   lastOperation?: string;
   updatedAt: number;
+  /** Permission set explicitly approved by the last user enable action. */
+  approvedPermissions?: string[];
   previous?: PluginPreviousVersion;
   uninstalledAt?: number;
 }
@@ -496,6 +498,15 @@ function normalizePluginStates(raw: unknown): Record<string, PluginStateRecord> 
     if (typeof state.installedVersion === "string")
       record.installedVersion = state.installedVersion;
     if (typeof state.lastOperation === "string") record.lastOperation = state.lastOperation;
+    if (Array.isArray(state.approvedPermissions)) {
+      record.approvedPermissions = [
+        ...new Set(
+          state.approvedPermissions.filter(
+            (permission): permission is string => typeof permission === "string"
+          )
+        )
+      ].slice(0, 32);
+    }
     if (typeof state.uninstalledAt === "number") record.uninstalledAt = state.uninstalledAt;
     if (
       state.previous !== null &&

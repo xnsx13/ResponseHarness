@@ -18,7 +18,7 @@
 - Stage 4 实现提交 Windows CI：基础实现 `49ae049` run `50646306943` **success**；参考增补提交 `716ad0b` run `51793536786` **success**（全部步骤成功，2026-12-25）。
 - Stage 4 文档同步提交：本提交；该提交后的 PR #6 最新 Head 需重新触发 Windows CI，最终记录见 PR #6 checks / PR 描述与 Stage 4 最终报告。
 - 历史合并链：PR #1 Phase 3 P0 `909f46a` → PR #2 Stage 1 `85720df` → PR #3 `361fd18` → PR #4 Stage 2 `b24ea75` → PR #5 Stage 3 `b5ff542`（全部 MERGED）。
-- 本地测试基线：`main` 基线 16 个测试文件 274 项（273 通过 / 1 跳过）；Stage 4 分支 18 个测试文件 288 项（287 通过 / 1 跳过；`tests/plugin-stage4.test.ts` 10 项 + `tests/agent-reference.test.ts` 4 项，保留 `tests/extensions.test.ts` 20 项）。
+- 本地测试基线：`main` 基线 16 个测试文件 274 项（273 通过 / 1 跳过）；Stage 4 分支 18 个测试文件 291 项（290 通过 / 1 跳过；`tests/plugin-stage4.test.ts` 13 项 + `tests/agent-reference.test.ts` 4 项，保留 `tests/extensions.test.ts` 20 项）。
 - 需求矩阵总计数（`docs/MASTER_REQUIREMENTS_MATRIX.md`）：总数 75（原 66 + Anthropic Agent Engineering 参考增补 AR1–AR9）；DONE 24、PARTIAL 28、SCAFFOLD 0、MISSING 20、BLOCKED 2、NEEDS_CONFIRMATION 1。E37/E39/E40/E41/E42/E43 与 AR3/AR4 仍按真实覆盖边界保持 PARTIAL，不因 Stage 3 合并或 Stage 4 分支实现改为 DONE。
 
 ## 2. 阶段状态总表（13 阶段）
@@ -28,7 +28,7 @@
 | Stage 1 | 统一配置中心与 Provider 架构 | **ACCEPTED** | 阶段目标已合并；A2/A3/A4/B11 DONE；A1/A5/A6/A7/B13 PARTIAL（缺口保留） | `feature/stage1-config-center`→PR #2 MERGED；Merge `85720df` | `main`（Phase 3 后） | 已满足 |
 | Stage 2 | Runtime 执行引擎 | **ACCEPTED** | 阶段目标已合并；C19/C27/H62 PARTIAL；C20–C28 等后续缺口保留 | `feature/stage2-runtime`→PR #4 MERGED；Merge `b24ea75` | Stage 1 / `main` | 已满足 |
 | Stage 3 | 扩展基础（DSH Skills 基础兼容、声明式 Plugins 基础兼容、独立 MCP 集成） | **ACCEPTED** | 阶段目标已合并；E37/E39/E40/E41/E42/E43 PARTIAL；20 项扩展测试；`main` CI run `50509447563` success | `feature/stage3-extensions`→PR #5 MERGED；Merge `b5ff542` | Stage 1/2；基线 `b24ea75` | 已满足（下一阶段 Stage 4 验收中） |
-| Stage 4 | Plugins 插件系统增强 | **ACCEPTANCE_READY** | 4 项必交付全部实现；新增 14 项测试（`plugin-stage4` 10 + `agent-reference` 4）；权限/风险/默认禁用/回退/审计/动态发现证据见第 3 节；E37/E43 与 AR3/AR4 仍保持 PARTIAL | `feature/stage4-plugin-enhancements`→PR #6 OPEN（未合并） | Stage 3（`main@b5ff542`）；ADR-0001 | **负责人验收并明确授权合并 PR #6 → 普通 Merge Commit → `main` Windows CI success**；未满足前 Stage 5 不得启动 |
+| Stage 4 | Plugins 插件系统增强 | **ACCEPTANCE_READY** | 4 项必交付全部实现；本分支累计新增 17 项测试（`plugin-stage4` 13 + `agent-reference` 4）；权限/风险/默认禁用/回退/审计/动态发现证据见第 3 节；E37/E43 与 AR3/AR4 仍保持 PARTIAL | `feature/stage4-plugin-enhancements`→PR #6 OPEN（未合并） | Stage 3（`main@b5ff542`）；ADR-0001 | **负责人验收并明确授权合并 PR #6 → 普通 Merge Commit → `main` Windows CI success**；未满足前 Stage 5 不得启动 |
 | Stage 5 | MCP 集成系统增强 | **NOT_STARTED** | 0 项实现；E42 后续远程传输、资源读取、Prompts、健康检查、第三方验证；AR3/AR4 MCP 工具元数据与动态发现延伸、AR7 MCP 不可信输出边界 | 未创建 | Stage 4（当前门槛） | Stage 4 `ACCEPTED` 且 `main` 包含 PR #6；远程传输/网络策略方案评审并与 Stage 9 协调 |
 | Stage 6 | Workflow 工作流引擎 | **NOT_STARTED** | 0 项实现；A5 执行器、Workflow 节点/依赖/分支/并行/暂停恢复/事件/UI；AR1 分层与五种模式、AR5 结构化阶段/恢复/审计 | 未创建 | Stage 1/2/3/4/5 | 前置阶段完成并验收；阶段设计评审通过 |
 | Stage 7 | Multi-Agent 多智能体系统 | **NOT_STARTED** | 0 项实现；C25、AgentRegistry/Orchestrator、计划/进度、多 Agent 预算与权限；AR6 隔离子上下文/并行/冲突协调/预算 | 未创建 | Stage 6 | Stage 6 `ACCEPTED`；安全边界/可审计计划设计通过 |
@@ -67,12 +67,12 @@
 - `apps/api/src/app.ts` / `index.ts`：插件生命周期路由、目录检索路由与模块导出。
 - `apps/web/src/api/client.ts`：新 API 客户端方法。
 - `apps/web/src/components/ConfigurationCenter.tsx`：插件详情/配置/升级/回滚/卸载 UI、Agent 发现方式选择。
-- `tests/plugin-stage4.test.ts`：10 项 Stage 4 集成/单元测试。
+- `tests/plugin-stage4.test.ts`：13 项 Stage 4 集成/单元测试。
 - `tests/agent-reference.test.ts`（新增）：4 项工具元数据/目录/动态发现/安全边界测试。
 
 ### 3.3 测试与本地验证
 
-- 新增 `tests/plugin-stage4.test.ts` 10 项：
+- `tests/plugin-stage4.test.ts` 共 13 项（原 10 项 + 交叉审查安全回归 3 项）：
   1. 兼容性/配置 Schema/模板引用/新增权限校验（含 7 类无效 manifest 诊断）
   2. 同名 Plugin id 遮蔽与工具别名冲突诊断
   3. 类型化配置值校验与模板渲染
@@ -82,13 +82,16 @@
   7. 升级保留配置、重启恢复上一版本、回滚恢复旧清单/配置、权限扩张自动禁用并显式重新启用
   8. 升级失败（非法 manifest、风险降低、兼容性、id 不匹配、同版本、缺少必填配置、写后验证失败注入）保持旧版本完整并自动回滚，审计 `auto_rollback=true`
   9. 卸载立即停止运行中任务贡献并删除目录、用户级 Plugin 不可修改/卸载、校验失败项目 Plugin 可安全卸载
-  10. Stage 4 新写路由回环地址 fail-closed
+  10. 运行中插件调用绑定任务自身 workspace，不受并发 API 工作区刷新/省略参数详情请求影响
+  11. 直接编辑已启用 manifest 扩张权限时按 `approvedPermissions` 基线自动禁用并阻断贡献
+  12. 升级自动回滚连旧清单恢复也写入失败时强制保持禁用、如实返回回滚失败
+  13. Stage 4 新写路由回环地址 fail-closed
 - 新增 `tests/agent-reference.test.ts` 4 项（Anthropic Agent Engineering 参考增补）：
   1. `exposes categories, namespaces and examples in definitions and discovery output` — 工具定义示例/活跃集过滤、目录摘要不含完整 Schema、按需加载示例与未知工具 `tool_denied`、每任务索引快照与重建失效。
   2. `lists compact summaries and validates plugin tool metadata` — 非法 `category`/超限 `examples` 清单拒绝、启用插件工具目录摘要/分页/无 Schema、配置视图元数据、非法查询拒绝。
   3. `starts with discovery tools, loads schemas/examples on demand, and keeps approval` — 动态 Agent 首轮仅暴露 `tool_search`/`tool_load`，检索→加载→调用，模型描述含示例，L1 工具仍需审批且真实执行成功。
   4. `denies unloaded tools and excludes allowlisted-out tools from the discovery catalog` — 未加载工具调用拒绝、allowlist 外工具不在目录且 `tool_load` 拒绝、无文件副作用。
-- 全量回归：`pnpm test` 18 文件 288 项（287 通过 / 1 跳过）；`tests/extensions.test.ts` 20 项、`tests/plugin-stage4.test.ts` 10 项与原有 Stage 1/2/3 测试全部通过。
+- 全量回归：`pnpm test` 18 文件 291 项（290 通过 / 1 跳过）；`tests/extensions.test.ts` 20 项、`tests/plugin-stage4.test.ts` 13 项与原有 Stage 1/2/3 测试全部通过。
 - 静态与构建：`pnpm typecheck`、`pnpm format:check`、`pnpm build`、`pnpm --filter @response-harness/desktop bundle` 全部通过。
 
 ### 3.4 Windows CI 与工作流记录

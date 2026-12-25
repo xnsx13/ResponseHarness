@@ -832,7 +832,7 @@ export class RuntimeEngine {
         }
       }
       if (extensions) {
-        for (const tool of extensions.createContributedTools(baseRegistry)) {
+        for (const tool of extensions.createContributedTools(baseRegistry, workspace)) {
           if (!baseRegistry.has(tool.name)) baseRegistry.register(tool);
         }
       }

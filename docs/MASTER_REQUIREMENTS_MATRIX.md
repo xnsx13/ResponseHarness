@@ -27,7 +27,7 @@
 
 > 2026-12-25 Anthropic Agent Engineering 参考增补同步：依据正式技术参考矩阵新增 AR1–AR9 共 9 项需求（来源主题、阶段、依赖、验收标准与四类状态区分见 [Anthropic Agent Engineering 技术参考](architecture/ANTHROPIC_AGENT_ENGINEERING_REFERENCE.md)）。AR1/AR6/AR9 为 MISSING，AR2/AR3/AR4/AR5/AR7/AR8 为 PARTIAL（其中 AR3/AR4 为 Stage 4 分支 `716ad0b` 未合并证据），DONE 计数不变；总数由 66 增至 75。Stage 4 仅实现 AR3/AR4 的工具元数据/目录检索/可选动态发现部分，其余需求纳入 Stage 5–13 计划，不新增阶段、不提前实现、不把参考文章实验数据作为性能承诺。
 
-> 2026-12-20 Stage 3 合并 / Stage 4 分支同步：PR #5 已由负责人合并（Merge Commit `b5ff542`，`main` Windows CI run `50509447563` success），Stage 3 状态为 ACCEPTED；E37/E39/E40/E41/E42/E43 因仍缺真实第三方 DSH/MCP E2E、远程 MCP、完整生态与沙箱隔离等关键能力，继续保持 PARTIAL，**不因合并改为 DONE**，计数不变。Stage 4 分支（PR #6，`feature/stage4-plugin-enhancements`，实现提交 `49ae049`，参考增补提交 `716ad0b`）增强声明式 Manifest、配置 Schema、冲突诊断、完整生命周期、管理 UI 与 Agent Engineering 参考增补；`tests/plugin-stage4.test.ts` 10 项 + `tests/agent-reference.test.ts` 4 项；因未合并仍按 PARTIAL 证据记录，不计 DONE。Stage 5–13 未开始。
+> 2026-12-20 Stage 3 合并 / Stage 4 分支同步：PR #5 已由负责人合并（Merge Commit `b5ff542`，`main` Windows CI run `50509447563` success），Stage 3 状态为 ACCEPTED；E37/E39/E40/E41/E42/E43 因仍缺真实第三方 DSH/MCP E2E、远程 MCP、完整生态与沙箱隔离等关键能力，继续保持 PARTIAL，**不因合并改为 DONE**，计数不变。Stage 4 分支（PR #6，`feature/stage4-plugin-enhancements`，实现提交 `49ae049`，参考增补提交 `716ad0b`）增强声明式 Manifest、配置 Schema、冲突诊断、完整生命周期、管理 UI 与 Agent Engineering 参考增补；`tests/plugin-stage4.test.ts` 13 项 + `tests/agent-reference.test.ts` 4 项；因未合并仍按 PARTIAL 证据记录，不计 DONE。Stage 5–13 未开始。
 
 > 2026-12-19 Stage 3 验收修复同步：依据 PR #5 分支实际实现与 `tests/extensions.test.ts` 20 项测试证据，E37/E39/E40/E41/E42/E43 由 MISSING 调整为 PARTIAL（均有真实实现与测试，但未合并、仍缺真实第三方 DSH/MCP E2E、远程 MCP、完整生命周期或沙箱隔离等关键能力），**均未标记 DONE**；合并验收前不改变 DONE 计数。同时确认 Plugin 新发现默认禁用、仅显式启用并通过校验后生效，路线图按正式 13 阶段顺序同步（Stage 1/2 已完成合并，Stage 3 PR #5 验收中，Stage 4–13 未开始）。
 
@@ -207,7 +207,7 @@ Stage 3 已由负责人合并至 `main`（Merge Commit `b5ff542d1c96ddd05046e348
 | H62 | 多实例与任务恢复 | PARTIAL | `Store` 事件日志、`RuntimeEngine.recoverInterrupted`、`CheckpointStore`、`data/checkpoints/<taskId>.json` | 持久化/重启测试；Stage 2 支持 `paused` 任务跨重启从检查点恢复（同进程/重启一致、当前 Prompt/配置重新解析），运行中中断任务仍安全关闭为 cancelled | 无排队/多实例/租约/Worker 恢复；仅单进程本地检查点 | 引入任务队列与租约；先从单机多进程测试开始 | H61 |
 | H63 | 可观测性（OTel/Trace/Metrics） | MISSING | 仅 Fastify/console 日志；`/health` | 无 | 无 Trace、指标、结构化审计、告警 | 云端前接入 OTel；先定义任务/工具/模型指标 | H61 |
 | H64 | 配额、计费、用量 | MISSING | task 内有 token 用量字段 | 事件/详情展示 usage | 无用量记录 API、配额、计费、限流 | 先做 usage_records 与单用户预算；计费后置 | G54/H61 |
-| H65 | 测试覆盖完整性 | PARTIAL | `main` 基线 16 个 Vitest 文件 274 项（本地 273 通过/1 跳过；PR #5 合并后）；Stage 4 分支 `tests/plugin-stage4.test.ts` 10 项 + `tests/agent-reference.test.ts` 4 项（分支共 18 文件 288 项：本地 287 通过/1 跳过；提交 `49ae049`、`716ad0b`） | Stage 3 `main` Windows CI run `50509447563` success；Stage 4 分支本地全量测试/类型/格式/构建与 Windows CI 记录见 `docs/phase4/STAGE4_FINAL_REPORT.md`；AR8/AR9 已纳入 Stage 13 计划 | 仍无自动化浏览器 UI E2E、无租户/沙箱/多 Agent 测试、无覆盖率阈值、无正式评估/差分测试框架；Stage 4 测试尚未计入 `main` | 按能力域补测试；Stage 13 按 AR8/AR9 建立评估与差分体系 | 各阶段、AR8/AR9 |
+| H65 | 测试覆盖完整性 | PARTIAL | `main` 基线 16 个 Vitest 文件 274 项（本地 273 通过/1 跳过；PR #5 合并后）；Stage 4 分支 `tests/plugin-stage4.test.ts` 13 项 + `tests/agent-reference.test.ts` 4 项（分支共 18 文件 291 项：本地 290 通过/1 跳过；基础提交 `49ae049`、参考增补提交 `716ad0b` 及交叉审查修复提交） | Stage 3 `main` Windows CI run `50509447563` success；Stage 4 分支本地全量测试/类型/格式/构建与 Windows CI 记录见 `docs/phase4/STAGE4_FINAL_REPORT.md`；AR8/AR9 已纳入 Stage 13 计划 | 仍无自动化浏览器 UI E2E、无租户/沙箱/多 Agent 测试、无覆盖率阈值、无正式评估/差分测试框架；Stage 4 测试尚未计入 `main` | 按能力域补测试；Stage 13 按 AR8/AR9 建立评估与差分体系 | 各阶段、AR8/AR9 |
 | H66 | 正式发布、签名、自动更新 | MISSING | 无 Release；安装包未签名 | 无 | 无签名、图标、自动更新、SBOM、发布流水线 | 发布阶段统一做；默认 draft Release，人工确认 | H59/H60 |
 
 ## AR. Anthropic Agent Engineering 技术参考增补（9 项）
@@ -228,7 +228,7 @@ Stage 3 已由负责人合并至 `main`（Merge Commit `b5ff542d1c96ddd05046e348
 
 ## 1. 关键结论
 
-1. **完成度不能按 288 个测试推断**：测试集中在独立 V0.2 核心、安全边界、Stage 1 配置中心、Stage 2 Runtime、Stage 3 扩展基础（已合并）与 Stage 4 插件增强（PR #6 待验收）；DSH 完整生态、多 Agent、Memory、Sandbox、Docker、认证等关键总纲能力仍未实现；Anthropic Agent Engineering 参考增补（AR1–AR9）已纳入正式矩阵与阶段计划，当前仅在 Stage 4 分支实现 AR3/AR4 的工具元数据、目录检索与可选动态发现。
+1. **完成度不能按 291 个测试推断**：测试集中在独立 V0.2 核心、安全边界、Stage 1 配置中心、Stage 2 Runtime、Stage 3 扩展基础（已合并）与 Stage 4 插件增强（PR #6 待验收）；DSH 完整生态、多 Agent、Memory、Sandbox、Docker、认证等关键总纲能力仍未实现；Anthropic Agent Engineering 参考增补（AR1–AR9）已纳入正式矩阵与阶段计划，当前仅在 Stage 4 分支实现 AR3/AR4 的工具元数据、目录检索与可选动态发现。
 2. **Phase 2 的“V0.2 已完成”是对 `docs/ROADMAP.md` 自定义范围的验收**，不是对 `spec/ROADMAP.md` 的验收；后者要求的 Patch、Project Analyzer、Test Runner 仍未完成。
 3. **DSH 路线已由 ADR-0001 定为路线 B**：保留独立运行时，只做 Skills 内容与受控声明式扩展；L2/L3 技术不可达且明确不支持，不再作为验收阻塞项，但任何对外表述不得夸大为“完整 DSH 插件兼容”。
 4. **Phase 1 的 DSH 插件/Skill 证据不在本仓库**：那些证据来自外部 `H:/harness/dsh-upstream`（上游 DSH Fork），不能作为当前公开仓库的能力证明。

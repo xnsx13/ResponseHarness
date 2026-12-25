@@ -415,6 +415,38 @@ export class ExtensionService {
     return views.sort((left, right) => left.id.localeCompare(right.id));
   }
 
+  /**
+   * Permissions present in the manifest that were not part of the last explicit
+   * enable approval. Legacy enabled records without a stored baseline fail closed
+   * for non-empty permission sets until the user explicitly re-enables them.
+   */
+  private unapprovedPermissions(plugin: DiscoveredPlugin): string[] {
+    const baseline = this.store.extensionSettings.pluginStates[plugin.id]?.approvedPermissions;
+    if (!baseline) return [...plugin.permissions];
+    return plugin.permissions.filter((permission) => !baseline.includes(permission));
+  }
+
+  /** Disables enabled plugins whose on-disk manifest expanded beyond the approved baseline. */
+  private async enforceApprovedPermissions(): Promise<void> {
+    for (const plugin of this.discoveredPlugins) {
+      if (this.store.extensionSettings.plugins[plugin.id] !== true) continue;
+      const unapproved = this.unapprovedPermissions(plugin);
+      if (unapproved.length === 0) continue;
+      await this.store.setPluginEnabled(plugin.id, false);
+      const prior = this.store.extensionSettings.pluginStates[plugin.id];
+      await this.store.setPluginState(plugin.id, {
+        ...(prior ?? {}),
+        lastOperation: "permission_expansion",
+        updatedAt: Date.now()
+      });
+      await this.audit(
+        "plugin.disable",
+        plugin.id,
+        `unapproved manifest permission expansion (${unapproved.join(",")}); explicit re-enable required`
+      );
+    }
+  }
+
   /** Enabled plugins whose effective configuration resolves against the manifest. */
   private activePluginEntries(): Array<{
     plugin: DiscoveredPlugin;
@@ -425,7 +457,7 @@ export class ExtensionService {
     const entries: Array<{ plugin: DiscoveredPlugin; config: Record<string, PluginConfigValue> }> =
       [];
     for (const plugin of this.discoveredPlugins) {
-      if (flags[plugin.id] !== true) continue;
+      if (flags[plugin.id] !== true || this.unapprovedPermissions(plugin).length > 0) continue;
       const resolved = resolvePluginConfig(plugin.configSchema, configs[plugin.id] ?? {});
       if (!resolved.ok) continue;
       entries.push({ plugin, config: resolved.values });
@@ -538,6 +570,7 @@ export class ExtensionService {
     this.discoveredSkills = skillResult.skills;
     this.discoveredPlugins = pluginResult.plugins;
     this.invalidPlugins = pluginResult.invalidPlugins;
+    await this.enforceApprovedPermissions();
     await this.recordPluginDiscoveries(pluginResult.plugins, pluginResult.invalidPlugins);
     issues.push(
       ...skillResult.issues.map((issue) => ({
@@ -716,8 +749,12 @@ export class ExtensionService {
     return `## Enabled plugin instructions\n\n${blocks.join("\n\n")}`;
   }
 
-  /** Builds task-scoped tools for the runtime; closures re-check live state. */
-  createContributedTools(builtinRegistry: ToolRegistry): RegisteredTool[] {
+  /** Builds task-scoped tools for the runtime; closures re-check live state for this task's workspace. */
+  createContributedTools(
+    builtinRegistry: ToolRegistry,
+    workspaceDir: string | null = this.workspace?.dir ?? null
+  ): RegisteredTool[] {
+    const taskWorkspaceDir = workspaceDir;
     const tools: RegisteredTool[] = [];
     const used = new Set(builtinRegistry.names());
     const skillSnapshot = this.enabledSkills();
@@ -749,7 +786,7 @@ export class ExtensionService {
             throw new HarnessError("tool_cancelled", "Tool execution was cancelled.");
           }
           const { name } = input as { name: string };
-          const skill = await this.loadSkillForCall(name);
+          const skill = await this.loadSkillForCall(name, taskWorkspaceDir);
           if (!skill) {
             throw new HarnessError(
               "tool_denied",
@@ -783,7 +820,7 @@ export class ExtensionService {
             throw new HarnessError("tool_cancelled", "Tool execution was cancelled.");
           }
           const parsed = input as { name: string; input?: string };
-          const output = await this.loadPluginCommand(parsed.name, parsed.input);
+          const output = await this.loadPluginCommand(parsed.name, parsed.input, taskWorkspaceDir);
           return { ok: true, output };
         }
       });
@@ -811,7 +848,7 @@ export class ExtensionService {
             throw new HarnessError("tool_cancelled", "Tool execution was cancelled.");
           }
           const parsed = input as { name: string };
-          const output = await this.loadPluginResource(parsed.name);
+          const output = await this.loadPluginResource(parsed.name, taskWorkspaceDir);
           return { ok: true, output };
         }
       });
@@ -844,7 +881,7 @@ export class ExtensionService {
             if (context.signal.aborted) {
               throw new HarnessError("tool_cancelled", "Tool execution was cancelled.");
             }
-            if (!(await this.isPluginToolActive(pluginId, toolName))) {
+            if (!(await this.isPluginToolActive(pluginId, toolName, taskWorkspaceDir))) {
               throw new HarnessError(
                 "tool_denied",
                 `Plugin tool "${toolName}" is disabled or no longer installed.`
@@ -904,10 +941,13 @@ export class ExtensionService {
     return tools;
   }
 
-  private async loadSkillForCall(name: string): Promise<DiscoveredSkill | null> {
+  private async loadSkillForCall(
+    name: string,
+    workspaceDir: string | null
+  ): Promise<DiscoveredSkill | null> {
     // Rescan on each call so file edits/additions/removals take effect without a restart.
     const scan = await scanSkills({
-      workspaceDir: this.workspace?.dir ?? null,
+      workspaceDir,
       homeDir: this.homeDir
     });
     const skill = scan.skills.find((item) => item.name === name);
@@ -916,20 +956,23 @@ export class ExtensionService {
     return skill;
   }
 
-  private async loadPluginForDynamicCall(pluginId: string): Promise<{
+  private async loadPluginForDynamicCall(
+    pluginId: string,
+    workspaceDir: string | null
+  ): Promise<{
     plugin: DiscoveredPlugin;
     config: Record<string, PluginConfigValue>;
   } | null> {
     if (this.store.extensionSettings.plugins[pluginId] !== true) return null;
     const scan = await scanPlugins({
-      workspaceDir: this.workspace?.dir ?? null,
+      workspaceDir,
       homeDir: this.homeDir,
       builtinTools: this.builtinToolMap().values(),
       appVersion: this.settings.version,
       platform: process.platform
     });
     const plugin = scan.plugins.find((item) => item.id === pluginId);
-    if (!plugin) return null;
+    if (!plugin || this.unapprovedPermissions(plugin).length > 0) return null;
     const resolved = resolvePluginConfig(
       plugin.configSchema,
       this.store.extensionSettings.pluginConfigs[pluginId] ?? {}
@@ -938,14 +981,18 @@ export class ExtensionService {
     return { plugin, config: resolved.values };
   }
 
-  private async loadPluginCommand(name: string, input?: string): Promise<string> {
+  private async loadPluginCommand(
+    name: string,
+    input: string | undefined,
+    workspaceDir: string | null
+  ): Promise<string> {
     const match = /^([a-z0-9][a-z0-9._-]{0,63}):([a-z][a-z0-9_-]{1,63})$/.exec(name);
     if (!match) {
       throw new HarnessError("tool_denied", `Plugin command "${name}" is not available.`);
     }
     const pluginId = match[1] ?? "";
     const commandName = match[2] ?? "";
-    const active = await this.loadPluginForDynamicCall(pluginId);
+    const active = await this.loadPluginForDynamicCall(pluginId, workspaceDir);
     if (
       !active ||
       !active.plugin.permissions.includes("command:provide") ||
@@ -970,14 +1017,14 @@ export class ExtensionService {
     return rendered;
   }
 
-  private async loadPluginResource(name: string): Promise<string> {
+  private async loadPluginResource(name: string, workspaceDir: string | null): Promise<string> {
     const match = /^([a-z0-9][a-z0-9._-]{0,63}):([a-zA-Z][a-zA-Z0-9._-]{0,63})$/.exec(name);
     if (!match) {
       throw new HarnessError("tool_denied", `Plugin resource "${name}" is not available.`);
     }
     const pluginId = match[1] ?? "";
     const resourceId = match[2] ?? "";
-    const active = await this.loadPluginForDynamicCall(pluginId);
+    const active = await this.loadPluginForDynamicCall(pluginId, workspaceDir);
     if (
       !active ||
       !active.plugin.permissions.includes("resource:provide") ||
@@ -1002,17 +1049,21 @@ export class ExtensionService {
     return rendered;
   }
 
-  private async isPluginToolActive(pluginId: string, toolName: string): Promise<boolean> {
+  private async isPluginToolActive(
+    pluginId: string,
+    toolName: string,
+    workspaceDir: string | null
+  ): Promise<boolean> {
     if (this.store.extensionSettings.plugins[pluginId] !== true) return false;
     const scan = await scanPlugins({
-      workspaceDir: this.workspace?.dir ?? null,
+      workspaceDir,
       homeDir: this.homeDir,
       builtinTools: this.builtinToolMap().values(),
       appVersion: this.settings.version,
       platform: process.platform
     });
     const plugin = scan.plugins.find((item) => item.id === pluginId);
-    if (!plugin) return false;
+    if (!plugin || this.unapprovedPermissions(plugin).length > 0) return false;
     const resolved = resolvePluginConfig(
       plugin.configSchema,
       this.store.extensionSettings.pluginConfigs[pluginId] ?? {}
@@ -1069,10 +1120,15 @@ export class ExtensionService {
     return this.snapshot();
   }
 
-  async setPluginEnabled(id: string, enabled: boolean): Promise<ExtensionSnapshot> {
+  async setPluginEnabled(
+    id: string,
+    enabled: boolean,
+    workspace?: WorkspaceContext
+  ): Promise<ExtensionSnapshot> {
+    const targetWorkspace = workspace ?? this.workspace;
     await this.enqueue(async () => {
       if (enabled) {
-        await this.refreshUnlocked(this.workspace);
+        await this.refreshUnlocked(targetWorkspace);
         const plugin = this.discoveredPlugins.find((item) => item.id === id);
         if (!plugin) {
           const invalid = this.invalidPlugins.find((item) => item.id === id);
@@ -1101,6 +1157,7 @@ export class ExtensionService {
         const priorState = this.store.extensionSettings.pluginStates[id];
         await this.store.setPluginState(id, {
           ...(priorState ?? {}),
+          approvedPermissions: [...plugin.permissions],
           lastOperation: "enable",
           updatedAt: Date.now()
         });
@@ -1113,10 +1170,11 @@ export class ExtensionService {
             plugin.resources.map((resource) => resource.id).join(",") || "none"
           }`
         );
-        await this.refreshUnlocked(this.workspace);
+        await this.refreshUnlocked(targetWorkspace);
         return;
       }
 
+      await this.refreshUnlocked(targetWorkspace);
       const known =
         this.discoveredPlugins.some((plugin) => plugin.id === id) ||
         this.invalidPlugins.some((plugin) => plugin.id === id) ||
@@ -1133,19 +1191,19 @@ export class ExtensionService {
         updatedAt: Date.now()
       });
       await this.audit("plugin.disable", id, "disabled");
-      await this.refreshUnlocked(this.workspace);
+      await this.refreshUnlocked(targetWorkspace);
     });
     return this.snapshot();
   }
 
-  private requireWorkspace(): WorkspaceContext {
-    if (!this.workspace) {
+  private requireWorkspace(workspace: WorkspaceContext | null = this.workspace): WorkspaceContext {
+    if (!workspace) {
       throw new HarnessError(
         "config_invalid",
         "Plugin lifecycle operations require a selected workspace."
       );
     }
-    return this.workspace;
+    return workspace;
   }
 
   private async ensureSafePluginsRoot(workspaceDir: string, create: boolean): Promise<string> {
@@ -1292,10 +1350,11 @@ export class ExtensionService {
     });
   }
 
-  async pluginDetail(id: string): Promise<PluginDetail> {
+  async pluginDetail(id: string, workspace?: WorkspaceContext | null): Promise<PluginDetail> {
+    const targetWorkspace = workspace === undefined ? this.workspace : workspace;
     let detail: PluginDetail = { plugin: null, manifest: null, audit: [] };
     await this.enqueue(async () => {
-      await this.refreshUnlocked(this.workspace);
+      await this.refreshUnlocked(targetWorkspace);
       const plugin = this.enabledPlugins().find((item) => item.id === id) ?? null;
       if (!plugin) {
         throw new HarnessError("not_found", `Plugin "${id}" was not found.`);
@@ -1321,9 +1380,14 @@ export class ExtensionService {
     return detail;
   }
 
-  async setPluginConfig(id: string, values: Record<string, unknown>): Promise<ExtensionSnapshot> {
+  async setPluginConfig(
+    id: string,
+    values: Record<string, unknown>,
+    workspace?: WorkspaceContext
+  ): Promise<ExtensionSnapshot> {
+    const targetWorkspace = workspace ?? this.workspace;
     await this.enqueue(async () => {
-      await this.refreshUnlocked(this.workspace);
+      await this.refreshUnlocked(targetWorkspace);
       const plugin = this.discoveredPlugins.find((item) => item.id === id);
       if (!plugin) {
         const invalid = this.invalidPlugins.find((item) => item.id === id);
@@ -1353,14 +1417,18 @@ export class ExtensionService {
         id,
         `fields=${Object.keys(resolved.values).join(",") || "none"}`
       );
-      await this.refreshUnlocked(this.workspace);
+      await this.refreshUnlocked(targetWorkspace);
     });
     return this.snapshot();
   }
 
-  async installPlugin(manifest: unknown): Promise<ExtensionSnapshot> {
+  async installPlugin(
+    manifest: unknown,
+    requestedWorkspace?: WorkspaceContext
+  ): Promise<ExtensionSnapshot> {
+    const targetWorkspace = requestedWorkspace ?? this.workspace;
     await this.enqueue(async () => {
-      const workspace = this.requireWorkspace();
+      const workspace = this.requireWorkspace(targetWorkspace);
       await this.refreshUnlocked(workspace);
       const rawId =
         isPlainObject(manifest) && typeof manifest.id === "string" ? manifest.id : "unknown";
@@ -1437,9 +1505,14 @@ export class ExtensionService {
     return this.snapshot();
   }
 
-  async upgradePlugin(id: string, manifest: unknown): Promise<ExtensionSnapshot> {
+  async upgradePlugin(
+    id: string,
+    manifest: unknown,
+    requestedWorkspace?: WorkspaceContext
+  ): Promise<ExtensionSnapshot> {
+    const targetWorkspace = requestedWorkspace ?? this.workspace;
     await this.enqueue(async () => {
-      const workspace = this.requireWorkspace();
+      const workspace = this.requireWorkspace(targetWorkspace);
       await this.refreshUnlocked(workspace);
       const current = this.discoveredPlugins.find((item) => item.id === id);
       if (!current) {
@@ -1546,6 +1619,7 @@ export class ExtensionService {
           const previousState: PluginStateRecord = {
             installedVersion: validated.plugin.version,
             lastOperation: "upgrade",
+            approvedPermissions: [...(stateBefore?.approvedPermissions ?? current.permissions)],
             updatedAt: Date.now(),
             previous: {
               version: current.version,
@@ -1575,23 +1649,27 @@ export class ExtensionService {
           await this.refreshUnlocked(workspace);
         } catch (error) {
           let rollbackNote = "rolled_back_to_previous_manifest";
-          if (disabledForUpgrade) {
-            await this.store.setPluginEnabled(id, true).catch(() => undefined);
-          }
-          if (stateTouched) {
-            await this.store.setPluginState(id, previousStateSnapshot).catch(() => undefined);
-          }
+          let manifestRestored = false;
           try {
             if (oldRawText !== null) {
               await this.writeManifestFile(target.file, oldRawText);
             }
             await this.refreshUnlocked(workspace);
+            manifestRestored = true;
           } catch (rollbackError) {
             rollbackNote = `rollback_failed: ${
               rollbackError instanceof Error ? rollbackError.message : "unknown"
             }`;
           }
-          await this.refreshUnlocked(workspace);
+          if (stateTouched) {
+            await this.store.setPluginState(id, previousStateSnapshot).catch(() => undefined);
+          }
+          if (!manifestRestored || currentEnabled === false) {
+            await this.store.setPluginEnabled(id, false).catch(() => undefined);
+          } else if (currentEnabled || disabledForUpgrade) {
+            await this.store.setPluginEnabled(id, true).catch(() => undefined);
+          }
+          await this.refreshUnlocked(workspace).catch(() => undefined);
           const reason = error instanceof Error ? error.message : "unknown error";
           await this.audit(
             "plugin.upgrade_failed",
@@ -1600,13 +1678,14 @@ export class ExtensionService {
           );
           throw new HarnessError(
             "config_invalid",
-            `Plugin upgrade failed and was rolled back: ${reason}`
+            manifestRestored
+              ? `Plugin upgrade failed and was rolled back: ${reason}`
+              : `Plugin upgrade failed and automatic rollback failed; plugin kept disabled: ${reason}`
           );
         }
       } catch (error) {
         if (!(
-          error instanceof HarnessError &&
-          error.message.startsWith("Plugin upgrade failed and was rolled back")
+          error instanceof HarnessError && error.message.startsWith("Plugin upgrade failed and")
         )) {
           const reason = error instanceof Error ? error.message : "unknown error";
           await this.audit("plugin.upgrade_failed", id, `auto_rollback=true reason=${reason}`);
@@ -1621,9 +1700,13 @@ export class ExtensionService {
     return this.snapshot();
   }
 
-  async rollbackPlugin(id: string): Promise<ExtensionSnapshot> {
+  async rollbackPlugin(
+    id: string,
+    requestedWorkspace?: WorkspaceContext
+  ): Promise<ExtensionSnapshot> {
+    const targetWorkspace = requestedWorkspace ?? this.workspace;
     await this.enqueue(async () => {
-      const workspace = this.requireWorkspace();
+      const workspace = this.requireWorkspace(targetWorkspace);
       await this.refreshUnlocked(workspace);
       const current = this.discoveredPlugins.find((item) => item.id === id);
       if (!current) {
@@ -1696,6 +1779,7 @@ export class ExtensionService {
         )) {
           configBefore[key] = cloneConfigValue(value);
         }
+        const wasEnabledBefore = this.store.extensionSettings.plugins[id] === true;
         let disabledForRollback = false;
         let configTouched = false;
         let stateTouched = false;
@@ -1726,6 +1810,9 @@ export class ExtensionService {
           await this.store.setPluginState(id, {
             installedVersion: previous.version,
             lastOperation: "rollback",
+            approvedPermissions: [
+              ...(previousStateSnapshot?.approvedPermissions ?? current.permissions)
+            ],
             updatedAt: Date.now()
           });
           await this.audit(
@@ -1747,8 +1834,17 @@ export class ExtensionService {
           await this.refreshUnlocked(workspace);
         } catch (error) {
           let restoreNote = "restored_current_manifest";
-          if (disabledForRollback) {
-            await this.store.setPluginEnabled(id, true).catch(() => undefined);
+          let manifestRestored = false;
+          try {
+            if (currentRawText !== null) {
+              await this.writeManifestFile(target.file, currentRawText);
+            }
+            await this.refreshUnlocked(workspace);
+            manifestRestored = true;
+          } catch (restoreError) {
+            restoreNote = `restore_failed: ${
+              restoreError instanceof Error ? restoreError.message : "unknown"
+            }`;
           }
           if (configTouched) {
             await this.store.setPluginConfig(id, configBefore).catch(() => undefined);
@@ -1756,20 +1852,20 @@ export class ExtensionService {
           if (stateTouched) {
             await this.store.setPluginState(id, previousStateSnapshot).catch(() => undefined);
           }
-          try {
-            if (currentRawText !== null) {
-              await this.writeManifestFile(target.file, currentRawText);
-            }
-            await this.refreshUnlocked(workspace);
-          } catch (restoreError) {
-            restoreNote = `restore_failed: ${
-              restoreError instanceof Error ? restoreError.message : "unknown"
-            }`;
+          if (!manifestRestored || !wasEnabledBefore) {
+            await this.store.setPluginEnabled(id, false).catch(() => undefined);
+          } else if (wasEnabledBefore || disabledForRollback) {
+            await this.store.setPluginEnabled(id, true).catch(() => undefined);
           }
-          await this.refreshUnlocked(workspace);
+          await this.refreshUnlocked(workspace).catch(() => undefined);
           const reason = error instanceof Error ? error.message : "unknown error";
           await this.audit("plugin.rollback_failed", id, `${restoreNote} reason=${reason}`);
-          throw new HarnessError("config_invalid", `Plugin rollback failed: ${reason}`);
+          throw new HarnessError(
+            "config_invalid",
+            manifestRestored
+              ? `Plugin rollback failed: ${reason}`
+              : `Plugin rollback failed and current manifest restore failed; plugin kept disabled: ${reason}`
+          );
         }
       } catch (error) {
         if (!(
@@ -1791,9 +1887,13 @@ export class ExtensionService {
     return this.snapshot();
   }
 
-  async uninstallPlugin(id: string): Promise<ExtensionSnapshot> {
+  async uninstallPlugin(
+    id: string,
+    requestedWorkspace?: WorkspaceContext
+  ): Promise<ExtensionSnapshot> {
+    const targetWorkspace = requestedWorkspace ?? this.workspace;
     await this.enqueue(async () => {
-      const workspace = this.requireWorkspace();
+      const workspace = this.requireWorkspace(targetWorkspace);
       await this.refreshUnlocked(workspace);
       const current = this.discoveredPlugins.find((item) => item.id === id);
       const invalid = this.invalidPlugins.find((item) => item.id === id);

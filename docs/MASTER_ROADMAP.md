@@ -136,7 +136,7 @@
 
 **计划交付对照**：更完整声明式 manifest、生命周期增强、插件管理增强已全部实现；Cordis L2/L3/插件市场/任意第三方插件即插即用按 ADR-0001 明确不包含。Agent Engineering 参考中其余需求（AR1/AR2/AR5/AR6/AR7/AR8/AR9 及 AR3/AR4 的 MCP 延伸）已纳入后续阶段计划，本阶段不越级实现。
 
-**状态与验收**：实现提交 `49ae049`（Stage 4 基础能力）与 `716ad0b`（Agent Engineering 参考增补，工具元数据/目录检索/可选动态发现）已推送至 PR #6；本地 `pnpm test` 18 文件 288 项（287 通过 / 1 跳过，含 `tests/plugin-stage4.test.ts` 10 项与 `tests/agent-reference.test.ts` 4 项）；`pnpm typecheck`、`pnpm format:check`、`pnpm build`、`pnpm --filter @response-harness/desktop bundle` 通过；Windows CI 与验收记录见 `docs/phase4/STAGE4_FINAL_REPORT.md`、`STAGE4_ACCEPTANCE_REPORT.md`。PR #6 未合并前不得标记为已验收；负责人验收并授权合并后才进入 Stage 5。
+**状态与验收**：实现提交 `49ae049`（Stage 4 基础能力）与 `716ad0b`（Agent Engineering 参考增补，工具元数据/目录检索/可选动态发现）已推送至 PR #6；本地 `pnpm test` 18 文件 291 项（290 通过 / 1 跳过，含 `tests/plugin-stage4.test.ts` 13 项与 `tests/agent-reference.test.ts` 4 项）；`pnpm typecheck`、`pnpm format:check`、`pnpm build`、`pnpm --filter @response-harness/desktop bundle` 通过；Windows CI 与验收记录见 `docs/phase4/STAGE4_FINAL_REPORT.md`、`STAGE4_ACCEPTANCE_REPORT.md`。PR #6 未合并前不得标记为已验收；负责人验收并授权合并后才进入 Stage 5。
 
 **依赖**：Stage 3 已合并验收（`main@b5ff542`）；ADR-0001。
 
@@ -352,7 +352,7 @@ ADR-0001 路线 B（已决）+ Phase 3 P0（已合并）
 
 | 类型 | 判定 | 示例 |
 | --- | --- | --- |
-| 工程验收 | 代码、测试、构建、CI、安全扫描、文档可复现 | 288 项测试、类型/格式/构建/Windows 安装验证通过、容器健康检查通过 |
+| 工程验收 | 代码、测试、构建、CI、安全扫描、文档可复现 | 291 项测试（当前分支基线）、类型/格式/构建/Windows 安装验证通过、容器健康检查通过 |
 | 产品功能验收 | 真实用户场景可完成，且符合总纲 | 加载真实第三方 DSH Skill、接入真实 MCP、多 Agent 任务、无边框工作台、租户隔离 |
 
 **规则**：工程验收通过不等于产品功能完成；产品功能验收必须包含真实场景演示与证据，不能只看接口或目录。Stage 3/4 当前只有工程验收与本地夹具/示例 Skill/假 MCP 证据，真实第三方生态与 UI E2E 仍属未验证项。
@@ -361,7 +361,7 @@ ADR-0001 路线 B（已决）+ Phase 3 P0（已合并）
 
 - 单元/集成：新增代码必须有测试；修复必须有回归用例；Plugin 等安全敏感能力必须验证最终 Prompt 注入与工具注册结果，而不仅是配置字段。
 - 安全：路径/符号链接、命令/沙箱、密钥、日志脱敏、权限/租户、回环写保护、审批与风险底线。
-- 回归：现有基线不可删除（`main` 基线：16 个测试文件 274 项，273 通过/1 跳过；Stage 4 分支：18 个测试文件 288 项，287 通过/1 跳过）；新增能力不得降低旧测试通过率。
+- 回归：现有基线不可删除（`main` 基线：16 个测试文件 274 项，273 通过/1 跳过；Stage 4 分支：18 个测试文件 291 项，290 通过/1 跳过）；新增能力不得降低旧测试通过率。
 - Agent Engineering 参考验收：AR1–AR9 必须按 [Anthropic Agent Engineering 技术参考](architecture/ANTHROPIC_AGENT_ENGINEERING_REFERENCE.md) 的来源、阶段、依赖与验收标准实施；状态按真实覆盖判定，未合并分支不计 DONE，参考文章实验数字不作为本项目承诺。
 - 构建：TypeScript、Prettier、Web build、Desktop bundle、Windows 包、安装/卸载。
 - CI：每次阶段修复/提交必须在最新 Head 上重新跑 Windows CI，不得复用旧提交的 CI 结果；新增 Docker/云端阶段需增加容器与部署 smoke；公众阶段需增加租户/安全测试。

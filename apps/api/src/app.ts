@@ -481,52 +481,44 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   app.put("/api/v1/extensions/plugins/:id", async (request) => {
     const body = parseBody(extensionToggleSchema, request.body);
     const workspaceId = queryValue(request, "workspace");
-    if (workspaceId !== undefined && workspaceId !== "") {
-      await extensions.refresh(await optionalExtensionWorkspace(workspaceId));
-    }
-    return extensions.setPluginEnabled(param(request, "id"), body.enabled);
+    const workspace = await optionalExtensionWorkspace(workspaceId);
+    return extensions.setPluginEnabled(param(request, "id"), body.enabled, workspace ?? undefined);
   });
 
   /* Stage 4 plugin detail, configuration and lifecycle */
 
   app.get("/api/v1/extensions/plugins/:id", async (request) => {
     const workspace = await optionalExtensionWorkspace(queryValue(request, "workspace"));
-    await extensions.refresh(workspace);
-    return extensions.pluginDetail(param(request, "id"));
+    return extensions.pluginDetail(param(request, "id"), workspace ?? undefined);
   });
 
   app.post("/api/v1/extensions/plugins/install", async (request, reply) => {
     const body = parseBody(pluginManifestPayloadSchema, request.body);
     const workspace = await optionalExtensionWorkspace(queryValue(request, "workspace"));
-    await extensions.refresh(workspace);
-    const snapshot = await extensions.installPlugin(body.manifest);
+    const snapshot = await extensions.installPlugin(body.manifest, workspace ?? undefined);
     return reply.code(201).send(snapshot);
   });
 
   app.put("/api/v1/extensions/plugins/:id/config", async (request) => {
     const body = parseBody(pluginConfigUpdateSchema, request.body);
     const workspace = await optionalExtensionWorkspace(queryValue(request, "workspace"));
-    await extensions.refresh(workspace);
-    return extensions.setPluginConfig(param(request, "id"), body.values);
+    return extensions.setPluginConfig(param(request, "id"), body.values, workspace ?? undefined);
   });
 
   app.post("/api/v1/extensions/plugins/:id/upgrade", async (request) => {
     const body = parseBody(pluginManifestPayloadSchema, request.body);
     const workspace = await optionalExtensionWorkspace(queryValue(request, "workspace"));
-    await extensions.refresh(workspace);
-    return extensions.upgradePlugin(param(request, "id"), body.manifest);
+    return extensions.upgradePlugin(param(request, "id"), body.manifest, workspace ?? undefined);
   });
 
   app.post("/api/v1/extensions/plugins/:id/rollback", async (request) => {
     const workspace = await optionalExtensionWorkspace(queryValue(request, "workspace"));
-    await extensions.refresh(workspace);
-    return extensions.rollbackPlugin(param(request, "id"));
+    return extensions.rollbackPlugin(param(request, "id"), workspace ?? undefined);
   });
 
   app.delete("/api/v1/extensions/plugins/:id", async (request) => {
     const workspace = await optionalExtensionWorkspace(queryValue(request, "workspace"));
-    await extensions.refresh(workspace);
-    return extensions.uninstallPlugin(param(request, "id"));
+    return extensions.uninstallPlugin(param(request, "id"), workspace ?? undefined);
   });
 
   app.post("/api/v1/extensions/mcp", async (request, reply) => {

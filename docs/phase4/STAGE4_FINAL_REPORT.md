@@ -94,8 +94,8 @@
 ## 4. 测试与 Windows CI 结果
 
 ### 4.1 本地验证
-- `pnpm test`：**18 个测试文件 288 项（287 通过，1 跳过）**
-  - 新增 `tests/plugin-stage4.test.ts`：10 项全通过
+- `pnpm test`：**18 个测试文件 291 项（290 通过，1 跳过）**
+  - `tests/plugin-stage4.test.ts`：13 项全通过（含交叉审查后新增的工作区绑定、权限基线漂移与回滚恢复失败保护 3 项）
   - 新增 `tests/agent-reference.test.ts`：4 项全通过
   - 既有 `tests/extensions.test.ts`：20 项全通过
 - `pnpm typecheck`：通过
@@ -114,9 +114,10 @@
 
 - **默认禁用**：新发现/新安装 Plugin 默认禁用；未启用零 Prompt/工具/命令/资源贡献（测试）。
 - **显式启用校验**：启用前重新校验 manifest、权限、配置 Schema、工具风险底线；失败保持禁用并写 `plugin.enable_failed`（测试）。
-- **权限/风险只保持或收紧**：升级降风险拒绝（L2→L1 测试）；权限扩张自动禁用并要求显式重新启用（测试）；工具风险受内置底线、Tool 配置只增、Agent allowlist 与审批约束。
+- **权限/风险只保持或收紧**：升级降风险拒绝（L2→L1 测试）；权限扩张自动禁用并要求显式重新启用（测试）；显式启用持久化 `approvedPermissions` 基线，运行中直接修改 `plugin.json` 增加未授权权限也会在扫描与动态调用校验中立即自动禁用并阻断贡献（测试）；工具风险受内置底线、Tool 配置只增、Agent allowlist 与审批约束。
 - **即时失效**：禁用/卸载后运行中任务下一次 `plugin_command`/工具调用 `tool_denied`（测试）。
 - **不执行第三方代码**：无代码加载、无 Cordis、无 L2/L3；`plugin_command`/`plugin_resource` 仅模板文本渲染；输出/输入/贡献大小受限。
+- **工作区与回滚一致性**：生命周期 workspace 在同一串行队列内解析，运行中插件工具/命令/资源闭包绑定任务自身的 workspaceDir，不受并发 API 刷新工作区影响（测试）；升级回滚先恢复并验证旧清单文件再恢复启用标志，若旧文件恢复失败则强制保持禁用并明确返回 `rollback_failed`（测试）；
 - **路径与文件安全**：生命周期仅限当前工作区 `.agents/plugins` 直接子目录；拒绝符号链接/非普通文件；原子写入；失败清理与自动回滚。
 - **API 边界**：新写接口全部纳入回环写保护与 `trustProxy=false`，远端/伪造转发头 403 `config_forbidden`（测试）。
 - **数据兼容与脱敏**：Stage 3 `store.json`/审计历史兼容；审计经 `redactSecrets` 且只记录字段名；未读取/写入任何密钥，未为测试关闭安全检查。
