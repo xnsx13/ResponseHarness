@@ -4,7 +4,9 @@
 - 基线：`main@b5ff542d1c96ddd05046e34815cd5c09b3d81fbb`（Stage 3 PR #5 已合并）
 - 分支：`feature/stage4-plugin-enhancements`
 - 目标 PR：#6（OPEN，未合并）
+- 报告日期：2026-12-25
 - 路线约束：严格遵循 [ADR-0001](../adr/ADR-0001-dsh-compatibility-route-b.md)，不引入 Cordis，不加载任意第三方代码，不实现 DSH L2/L3；沙箱仍属 Stage 9。
+- 技术参考：本阶段按 [Anthropic Agent Engineering 技术参考](../architecture/ANTHROPIC_AGENT_ENGINEERING_REFERENCE.md) 落实 AR3/AR4 的工具元数据、目录检索与可选动态发现部分；其余 AR 需求纳入后续阶段计划。
 
 ## 1. 范围与不变量
 
@@ -31,8 +33,10 @@ Stage 4 在 Stage 3 的声明式 Plugin 基础上增强 Manifest、生命周期�
 | `commands[]` | 声明式命令模板：`name`、`title`、`description`、`template`（支持 `{{config.<key>}}` 与 `{{input}}`），总长度受限 |
 | `resources[]` | 声明式资源内容：`id`、`title`、`description`、`content`（支持 `{{config.<key>}}`），总长度受限 |
 | `config[]` | 配置项 Schema：`key`、`type` (`string`/`number`/`boolean`/`string-list`)、`title`、`description`、`required`、`default`、`options`、`min`/`max`、`maxLength`、`pattern` |
+| `tools[].category` | 可选能力分类（小写字母开头，允许数字、`_`、`-`，最长 32 字符） |
+| `tools[].examples` | 可选使用示例（最多 3 条，每条最多 10 个参数；参数值为字符串/数字/布尔/字符串数组并受限；总 JSON 长度不超过 2000） |
 
-原有 `prompts`、`tools` 字段保持兼容。`tools` 仍仅允许别名到内置工具；风险等级不得低于目标内置工具；不能占用 `skill`、`plugin_command`、`plugin_resource` 等保留名。
+原有 `prompts`、`tools` 字段保持兼容。`tools` 仍仅允许别名到内置工具；风险等级不得低于目标内置工具；不能占用 `skill`、`plugin_command`、`plugin_resource`、`tool_search`、`tool_load` 等保留名。插件工具对外元数据 `namespace` 固定为插件 id，便于目录检索与按能力分类。
 
 ### 2.2 配置校验与模板渲染
 
@@ -114,6 +118,16 @@ Stage 4 在 Stage 3 的声明式 Plugin 基础上增强 Manifest、生命周期�
 - **`plugin_command`（L0，幂等，origin=plugin）**：仅当存在已启用且声明 `command:provide` 的项目时注册；输入 `{ name: "pluginId:commandName", input? }`，执行时动态重新扫描并检查启用标志/权限/配置后渲染命令模板；输出长度有上限；插件不存在/禁用/卸载立即返回 `tool_denied`。
 - **`plugin_resource`（L0，幂等，origin=plugin）**：同上，输入 `{ name: "pluginId:resourceId" }`，返回声明的资源内容。
 - 新通用工具与其他扩展工具一样进入 Tool 配置风险只增、Agent allowlist 与 Runtime 执行上下文；不直接执行任何代码或外部进程。
+- **工具元数据**：`plugin_command`/`plugin_resource` 标记 `namespace: "plugin"`、`category: "plugin"`；插件工具别名携带 `namespace: plugin.id` 以及可选 `category`/`examples`。元数据进入 `ToolConfigView`、模型工具定义描述（示例以 `Examples: {...}` 附加，总长 2000 字符上限）与目录检索/按需加载输出。
+
+### 4.1 目录检索与可选动态工具发现（AR3/AR4）
+
+- `GET /api/v1/config/tools/catalog?query=&origin=&riskLevel=&category=&limit=&offset=`：返回紧凑摘要（描述压成单行并截断到 200 字符）、`origin`/`riskLevel`/`enabled`/`available`/`namespace`/`category`/`examplesCount` 与分页 `nextOffset`；不返回完整参数 Schema。内置目录缓存，扩展工具实时读取，插件启用/禁用/刷新后可见性立即变化。
+- `AgentConfig.toolDiscovery`：`"all"`（默认，兼容旧配置）暴露全部已配置且 allowlist 的工具定义；`"dynamic"` 仅初始暴露 `tool_search`、`tool_load`（均为 L0、幂等合成工具）。
+- 目录索引仅在 `config.applyToolConfig(baseRegistry, agent)` 之后创建：即只包含已启用且位于 Agent allowlist 内的工具快照；每任务独立实例与结果缓存（最多 32 条），新任务或重新装配目录自然失效。
+- `tool_search` 只返回摘要；`tool_load` 最多加载 5 个目录内工具，返回完整描述/参数/风险/来源/示例，输出超过 24,000 字符拒绝；目录外工具返回 `tool_denied`。
+- 加载成功后通过标准结果字段 `activateTools` 激活后续步骤的工具定义；Agent 只允许调用已激活工具。运行时仅在动态模式下把 `tool_search`/`tool_load` 合并进允许集，不扩大原 allowlist；目录只有 allowlist 内工具，加载后的调用仍执行配置禁用、风险等级与审批检查（L1/L2 等仍审批）。
+- 配置中心 Agent 表单增加「工具发现方式」选择并显示当前方式；默认 `all` 行为与既有测试不回归。
 
 ## 5. API 与 UI
 
@@ -129,6 +143,7 @@ Stage 4 在 Stage 3 的声明式 Plugin 基础上增强 Manifest、生命周期�
 | `POST` | `/api/v1/extensions/plugins/:id/rollback?workspace=` | 回滚到归档上一版本 |
 | `DELETE` | `/api/v1/extensions/plugins/:id?workspace=` | 卸载项目级 Plugin |
 | `GET` | `/api/v1/extensions` / `refresh` / `audit` | Stage 3 兼容扩展快照与审计 |
+| `GET` | `/api/v1/config/tools/catalog` | 工具目录紧凑摘要/过滤/分页检索（不返回完整 Schema） |
 
 所有新写路径均落入既有 `/api/v1/extensions` 回环写保护正则与 `trustProxy: false` 校验。
 
@@ -140,6 +155,7 @@ Stage 4 在 Stage 3 的声明式 Plugin 基础上增强 Manifest、生命周期�
 - 配置表单支持 `string`/`number`/`boolean`/`string-list`、枚举选项、必填、默认值与约束展示，提交调用 `PUT .../config`。
 - 提供启用/禁用、回滚、卸载、升级（基于当前 manifest 编辑 JSON）操作；每个操作按钮均调用真实 API，失败显示服务端错误并在升级失败后刷新显示回滚后的版本。
 - 不提供任何纯展示按钮；无工作区或用户级 Plugin 时升级/回滚/卸载按钮禁用并说明限制。
+- Agent 表单提供工具发现方式选择（全量工具定义默认 / 按需动态发现），列表显示当前方式；无独立工具目录浏览页面（目录通过真实 API 与模型发现工具使用，避免无后端支撑的展示按钮）。
 
 ## 6. 已知限制（未在本阶段扩大范围）
 
@@ -147,4 +163,5 @@ Stage 4 在 Stage 3 的声明式 Plugin 基础上增强 Manifest、生命周期�
 - 升级归档仅保留单层 `previous`；回滚为显式用户操作，不支持多级历史或跨工作区迁移。
 - 生命周期操作仅支持当前工作区项目级 `.agents/plugins`；用户级 `~/.agents/plugins` 只读发现，不可通过此 API 修改/卸载。
 - 无代码级沙箱/进程隔离；`plugin_command`/`plugin_resource` 仅为声明式文本内容，不是命令执行器。
+- 动态工具发现是每任务目录快照（不跨任务持久化）；`tool_search` 为简单大小写子串检索，无向量检索；MCP 工具元数据/动态发现延伸与远程接入属 Stage 5；上下文压缩/结构化交接/多 Agent/沙箱/正式评估体系分别属 Stage 6–9/13。
 - 真实第三方生态 E2E、浏览器自动化 UI E2E、真实模型 E2E 仍未验证；Stage 5–13 未开始。

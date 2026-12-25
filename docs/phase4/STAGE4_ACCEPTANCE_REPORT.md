@@ -4,9 +4,10 @@
 - 基线：`main@b5ff542d1c96ddd05046e34815cd5c09b3d81fbb`
 - 分支：`feature/stage4-plugin-enhancements`
 - PR：#6 https://github.com/xnsx13/ResponseHarness/pull/6 （OPEN，未合并）
-- 实现提交：`49ae0491fd1ee503047b9ff9706337eba58cca35`
-- 报告日期：2026-12-20
+- 实现提交：`49ae0491fd1ee503047b9ff9706337eba58cca35`（Stage 4 基础能力）、`716ad0bfb005450d57e5e1df2f9eb7e61b20b49f`（Anthropic Agent Engineering 参考增补：工具元数据/目录检索/可选动态发现）
+- 报告日期：2026-12-25
 - 状态：**ACCEPTANCE_READY**（等待负责人验收与合并授权；不是 `ACCEPTED`）
+- 技术参考：[Anthropic Agent Engineering 技术参考](../architecture/ANTHROPIC_AGENT_ENGINEERING_REFERENCE.md)
 
 ## 1. 必交付验收对照
 
@@ -31,8 +32,11 @@
 | 4 | 不绕过 Agent allowlist/审批/Runtime | 保持 | 新 `plugin_command`/`plugin_resource` 进入统一 ToolRegistry/Tool 配置/Agent allowlist/Runtime/审批；集成测试经 Runtime 执行 |
 | 4 | 保留 Stage 3 配置/数据兼容 | 保持 | `normalizeExtensionSettings` 兼容旧 `store.json`；原有 `extensions.plugins`/`skills`/`mcpServers` 与审计历史保留；Stage 3 20 项扩展测试全通过 |
 | 4 | 不引入 Cordis、不实现 L2/L3 | 保持 | ADR-0001 路线 B 未变；manifest 严格 Schema 拒绝代码入口/未知字段 |
+| 增补 | AR3 工具元数据与目录检索 | 已实现（阶段内增补） | 插件工具 `category`/`examples`/`namespace` 校验与配置视图；模型描述含示例；`GET /api/v1/config/tools/catalog` 摘要/过滤/分页且不返回完整 Schema；`tests/agent-reference.test.ts` |
+| 增补 | AR4 可选动态工具发现 | 已实现（阶段内增补） | Agent `toolDiscovery: "all"\|"dynamic"`（默认 `all` 兼容）；动态模式初始仅 `tool_search`/`tool_load`，目录为已配置且 allowlist 的注册表快照，按需加载/激活；加载工具仍走统一风险/配置禁用/审批；测试覆盖 allowlist 外拒绝与 L1 审批保留 |
+| 增补 | 技术参考纳入正式规划且不越级 | 保持 | AR1/AR2/AR5/AR6/AR7/AR8/AR9 及 AR3/AR4 MCP 延伸纳入 Stage 5–13 计划；本阶段仅实现 AR3/AR4 的 Stage 4 部分；不引用文章实验数据作为承诺；不新增阶段 |
 
-## 2. 验收测试清单（新增 10 项）
+## 2. 验收测试清单（新增 14 项：`plugin-stage4` 10 项 + `agent-reference` 4 项）
 
 文件：`tests/plugin-stage4.test.ts`
 
@@ -47,11 +51,18 @@
 9. `uninstalls project plugins immediately and protects user-level plugins` — 卸载立即停止运行中任务贡献并删除目录；用户级 Plugin 禁止修改/卸载；损坏项目 Plugin 可安全卸载；404 详情。
 10. `restricts Stage 4 plugin lifecycle writes to loopback clients` — 新写路由（安装/配置/升级/回滚/卸载）远端地址与伪造转发头均 403 `config_forbidden`。
 
+文件：`tests/agent-reference.test.ts`（Anthropic Agent Engineering 参考增补）
+
+11. `exposes categories, namespaces and examples in definitions and discovery output` — 定义示例与活跃集过滤、目录摘要不含完整 Schema、按需加载示例与未知工具拒绝、每任务索引快照/重建失效。
+12. `lists compact summaries and validates plugin tool metadata` — 非法 `category`/超限 `examples` 拒绝、目录摘要/分页/无 Schema、配置视图元数据、非法查询拒绝。
+13. `starts with discovery tools, loads schemas/examples on demand, and keeps approval` — 动态模式首轮仅暴露 `tool_search`/`tool_load`，检索→加载→调用，模型描述含示例，L1 工具仍审批并真实执行成功。
+14. `denies unloaded tools and excludes allowlisted-out tools from the discovery catalog` — 未加载工具拒绝、allowlist 外工具目录不可见且无法加载、无文件副作用。
+
 ## 3. 本地验证结果
 
 | 命令 | 结果 |
 | --- | --- |
-| `pnpm test` | 17 个测试文件 284 项：283 通过、1 跳过（原有 16 文件 274 项 + 新增 10 项） |
+| `pnpm test` | 18 个测试文件 288 项：287 通过、1 跳过（原有 16 文件 274 项 + `plugin-stage4` 10 项 + `agent-reference` 4 项） |
 | `pnpm typecheck` | 通过 |
 | `pnpm format:check` | 通过（Prettier 全匹配） |
 | `pnpm build` | 通过（Vite 生产构建） |
@@ -62,7 +73,9 @@
 - 实现提交 `49ae0491fd1ee503047b9ff9706337eba58cca35`：
   - Run：https://github.com/xnsx13/ResponseHarness/actions/runs/50646306943
   - 结果：**success**；job `Windows 22 / test and package` 全部步骤 success（锁定依赖安装、Test、Typecheck、Format check、Web 构建、Windows 安装包、产物校验、安装/启动/健康检查/卸载、产物上传）。
-- 文档同步提交后的 PR #6 最新 Head 重新触发 Windows CI 的结果记录在 PR #6 checks 与最终交付回复中（不复用旧提交 CI）。
+- 参考增补提交 `716ad0bfb005450d57e5e1df2f9eb7e61b20b49f`：
+  - Run：https://github.com/xnsx13/ResponseHarness/actions/runs/51793536786
+  - 结果：**success**；job `Windows 22 / test and package` 全部步骤 success。文档同步后在最新 Head 上重新触发 Windows CI，结果见 PR #6 checks 与最终交付回复，不复用旧提交 CI。
 
 ## 5. 安全回归摘要
 
@@ -71,6 +84,7 @@
 - 路径防护：生命周期写入/删除仅限当前工作区 `.agents/plugins` 直接子目录；拒绝符号链接、非目录、非普通 `plugin.json`；manifest 原子写入并具备失败清理/恢复。
 - 默认禁用与显式启用：发现/安装默认禁用；权限扩张自动禁用；卸载前先禁用；未启用零 Prompt/工具/命令/资源贡献。
 - 敏感信息：未读取/写入任何密钥；审计经脱敏且不记录配置值正文；未破坏 Stage 3 审计历史。
+- 动态发现：目录只基于已配置且 allowlist 的注册表快照；搜索摘要不含完整 Schema；目录外加载 `tool_denied`；运行时仅合并发现工具名不扩大原 allowlist；加载工具仍受配置禁用、风险与审批约束（测试覆盖）；默认 `all` 不回归。
 
 ## 6. 未完成项与限制（不虚报）
 
@@ -79,8 +93,9 @@
 - 真实 DeepSeek/OpenAI 端到端验证仍受无可用 Key 阻塞（B14）。
 - 仅声明式 Plugin；不支持 Cordis/L2/L3、插件市场、自动下载安装、多级回滚历史或跨工作区迁移；用户级 Plugin 只读。
 - `plugin_command`/`plugin_resource` 仅返回声明式文本，不是沙箱或命令执行器；MCP 仍不是沙箱（Stage 9）。
+- 动态发现为每任务快照与简单子串检索；无向量检索、无独立目录 UI 页面；MCP 工具元数据/动态发现延伸、上下文压缩、长任务交接、多 Agent、沙箱与正式评估体系仍属后续阶段。
 - Stage 5–13 未开始；PR #6 未合并；未创建 Tag/Release；未 force push/重写历史。
 
 ## 7. 结论与请求
 
-Stage 4 四项必交付已全部实现并通过本地验证与实现提交 Windows CI。当前状态 `ACCEPTANCE_READY`。请负责人验收 PR #6 并明确授权合并；获授权前保持 PR OPEN，不自动合并，不启动 Stage 5。
+Stage 4 四项必交付与 Anthropic Agent Engineering 参考在 Stage 4 范围内的增补（AR3/AR4 工具元数据/目录检索/可选动态发现）已全部实现并通过本地验证与参考增补提交 Windows CI。当前状态 `ACCEPTANCE_READY`。请负责人验收 PR #6 并明确授权合并；获授权前保持 PR OPEN，不自动合并，不启动 Stage 5。
