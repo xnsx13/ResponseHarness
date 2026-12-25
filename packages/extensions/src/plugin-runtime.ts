@@ -15,6 +15,195 @@ function formatOptions(options: readonly string[]): string {
   return options.map((option) => JSON.stringify(option)).join(", ");
 }
 
+const MAX_PATTERN_QUANTIFIERS = 32;
+const PATTERN_CACHE_LIMIT = 256;
+const patternCache = new Map<string, RegExp>();
+
+interface AtomInfo {
+  kind: "atom" | "group";
+  quantified: boolean;
+  hasQuantifier?: boolean;
+  hasAlternation?: boolean;
+}
+
+/**
+ * Static ReDoS guard for declarative config patterns. Allows linear-time
+ * constructs (literals, classes, groups with a fixed body, bounded or unbounded
+ * single quantifiers separated by required non-quantified atoms) and rejects
+ * nested quantifiers, quantified alternation groups, adjacent quantifiers,
+ * backreferences and lookarounds.
+ */
+export function pluginPatternSafetyError(pattern: string): string | null {
+  if (pattern.length === 0) return "pattern cannot be empty";
+  if (pattern.length > 200) return "pattern exceeds 200 characters";
+  let quantifierCount = 0;
+
+  const parseSequence = (
+    start: number,
+    inGroup: boolean
+  ):
+    | { ok: true; index: number; hasQuantifier: boolean; hasAlternation: boolean }
+    | { ok: false; message: string } => {
+    let index = start;
+    let hasQuantifier = false;
+    let hasAlternation = false;
+    let lastAtom: AtomInfo | null = null;
+    let unseparatedQuantifier = false;
+    let plainAtomPending = false;
+
+    const beforePlainAtom = () => {
+      if (plainAtomPending) unseparatedQuantifier = false;
+      plainAtomPending = true;
+    };
+
+    while (index < pattern.length) {
+      const ch = pattern[index];
+      if (ch === "\\") {
+        const next = pattern[index + 1];
+        if (next === undefined) return { ok: false, message: "dangling escape" };
+        if ((next >= "1" && next <= "9") || (next === "k" && pattern[index + 2] === "<")) {
+          return { ok: false, message: "backreferences are not allowed" };
+        }
+        beforePlainAtom();
+        index += 2;
+        lastAtom = { kind: "atom", quantified: false };
+        continue;
+      }
+      if (ch === "[") {
+        beforePlainAtom();
+        index += 1;
+        if (pattern[index] === "^") index += 1;
+        if (pattern[index] === "]") index += 1;
+        let closed = false;
+        while (index < pattern.length) {
+          if (pattern[index] === "\\") {
+            index += 2;
+            continue;
+          }
+          if (pattern[index] === "]") {
+            index += 1;
+            closed = true;
+            break;
+          }
+          index += 1;
+        }
+        if (!closed) return { ok: false, message: "unclosed character class" };
+        lastAtom = { kind: "atom", quantified: false };
+        continue;
+      }
+      if (ch === "(") {
+        if (pattern[index + 1] === "?" && pattern[index + 2] !== ":") {
+          return {
+            ok: false,
+            message: "lookaround, named capture or inline-flag groups are not allowed"
+          };
+        }
+        beforePlainAtom();
+        const inner = parseSequence(pattern[index + 1] === "?" ? index + 3 : index + 1, true);
+        if (!inner.ok) return inner;
+        hasQuantifier ||= inner.hasQuantifier;
+        index = inner.index + 1;
+        lastAtom = {
+          kind: "group",
+          quantified: false,
+          hasQuantifier: inner.hasQuantifier,
+          hasAlternation: inner.hasAlternation
+        };
+        continue;
+      }
+      if (ch === ")") {
+        if (!inGroup) return { ok: false, message: "unbalanced parentheses" };
+        return { ok: true, index, hasQuantifier, hasAlternation };
+      }
+      if (ch === "|") {
+        hasAlternation = true;
+        lastAtom = null;
+        unseparatedQuantifier = false;
+        plainAtomPending = false;
+        index += 1;
+        continue;
+      }
+      if (ch === "^" || ch === "$") {
+        lastAtom = null;
+        unseparatedQuantifier = false;
+        plainAtomPending = false;
+        index += 1;
+        continue;
+      }
+
+      let quantifierEnd = -1;
+      let exactFixedCount = false;
+      if (ch === "*" || ch === "+" || ch === "?") {
+        quantifierEnd = index + 1;
+      } else if (ch === "{") {
+        const brace = /^\{(\d+)(?:,(\d*))?\}/.exec(pattern.slice(index));
+        if (brace) {
+          quantifierEnd = index + brace[0].length;
+          const min = Number(brace[1]);
+          const max = brace[2] ? Number(brace[2]) : undefined;
+          if (!Number.isSafeInteger(min) || (max !== undefined && max < min)) {
+            return { ok: false, message: "invalid quantifier bounds" };
+          }
+          exactFixedCount = brace[2] === undefined;
+        }
+      }
+
+      if (quantifierEnd === -1) {
+        beforePlainAtom();
+        lastAtom = { kind: "atom", quantified: false };
+        index += 1;
+        continue;
+      }
+
+      if (lastAtom === null || lastAtom.quantified || unseparatedQuantifier) {
+        return {
+          ok: false,
+          message: "adjacent quantified atoms without a separating required literal are not allowed"
+        };
+      }
+      if (lastAtom.kind === "group" && (lastAtom.hasQuantifier || lastAtom.hasAlternation)) {
+        return {
+          ok: false,
+          message:
+            "quantified groups may not contain inner quantifiers or alternation (use character classes)"
+        };
+      }
+      quantifierCount += 1;
+      if (quantifierCount > MAX_PATTERN_QUANTIFIERS) {
+        return { ok: false, message: `at most ${MAX_PATTERN_QUANTIFIERS} quantifiers allowed` };
+      }
+      index = quantifierEnd;
+      if (pattern[index] === "?") index += 1; // lazy modifier belongs to this quantifier
+      hasQuantifier = true;
+      lastAtom.quantified = true;
+      plainAtomPending = false;
+      unseparatedQuantifier = !exactFixedCount;
+    }
+    if (inGroup) return { ok: false, message: "unbalanced parentheses" };
+    return { ok: true, index, hasQuantifier, hasAlternation };
+  };
+
+  const parsed = parseSequence(0, false);
+  return parsed.ok ? null : parsed.message;
+}
+
+function compileSafePluginPattern(pattern: string): RegExp | null {
+  if (pluginPatternSafetyError(pattern) !== null) return null;
+  const cached = patternCache.get(pattern);
+  if (cached) return cached;
+  try {
+    const compiled = new RegExp(pattern);
+    if (patternCache.size >= PATTERN_CACHE_LIMIT) {
+      const oldest = patternCache.keys().next().value;
+      if (oldest !== undefined) patternCache.delete(oldest);
+    }
+    patternCache.set(pattern, compiled);
+    return compiled;
+  } catch {
+    return null;
+  }
+}
+
 /** Validates a single configuration field's metadata and optional default. */
 export function validatePluginConfigField(field: PluginConfigField): string | null {
   if (field.options !== undefined && field.type !== "string" && field.type !== "string-list") {
@@ -39,9 +228,11 @@ export function validatePluginConfigField(field: PluginConfigField): string | nu
     return `Config field "${field.key}" maxLength/pattern are only supported for string types.`;
   }
   if (field.pattern !== undefined) {
-    try {
-      new RegExp(field.pattern);
-    } catch {
+    const safetyError = pluginPatternSafetyError(field.pattern);
+    if (safetyError !== null) {
+      return `Config field "${field.key}" pattern is not allowed: ${safetyError}.`;
+    }
+    if (compileSafePluginPattern(field.pattern) === null) {
       return `Config field "${field.key}" has an invalid pattern.`;
     }
   }
@@ -73,12 +264,10 @@ export function validatePluginConfigValue(field: PluginConfigField, value: unkno
     const maxLength = field.maxLength ?? 4000;
     if (value.length > maxLength) return `must be at most ${maxLength} characters`;
     if (field.pattern !== undefined) {
-      try {
-        if (!new RegExp(field.pattern).test(value)) {
-          return `must match pattern ${field.pattern}`;
-        }
-      } catch {
-        return "field pattern is invalid";
+      const regex = compileSafePluginPattern(field.pattern);
+      if (!regex) return "field pattern is invalid or unsafe";
+      if (!regex.test(value)) {
+        return `must match pattern ${field.pattern}`;
       }
     }
     if (field.options !== undefined && !field.options.includes(value)) {
@@ -111,12 +300,10 @@ export function validatePluginConfigValue(field: PluginConfigField, value: unkno
         return `items must be at most ${maxLength} characters`;
       }
       if (field.pattern !== undefined) {
-        try {
-          if (!new RegExp(field.pattern).test(item)) {
-            return `items must match pattern ${field.pattern}`;
-          }
-        } catch {
-          return "field pattern is invalid";
+        const regex = compileSafePluginPattern(field.pattern);
+        if (!regex) return "field pattern is invalid or unsafe";
+        if (!regex.test(item)) {
+          return `items must match pattern ${field.pattern}`;
         }
       }
       if (field.options !== undefined && !field.options.includes(item)) {

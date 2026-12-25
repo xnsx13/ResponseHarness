@@ -25,16 +25,16 @@ Stage 4 在 Stage 3 的声明式 Plugin 基础上增强 Manifest、生命周期�
 
 ### 2.1 新增/增强字段
 
-| 字段 | 说明 |
-| --- | --- |
-| `compatibility.minAppVersion` / `maxAppVersion` | `x.y.z` 语义版本；与宿主 `settings.version` 比较，`min > max` 判无效 |
-| `compatibility.platforms` | `win32` / `darwin` / `linux` 子集；当前 `process.platform` 不在其中判不兼容 |
-| `permissions` | 新增 `command:provide`、`resource:provide`，与原有 `prompt:append`、`tool:alias` 一起严格校验声明与贡献匹配 |
-| `commands[]` | 声明式命令模板：`name`、`title`、`description`、`template`（支持 `{{config.<key>}}` 与 `{{input}}`），总长度受限 |
-| `resources[]` | 声明式资源内容：`id`、`title`、`description`、`content`（支持 `{{config.<key>}}`），总长度受限 |
-| `config[]` | 配置项 Schema：`key`、`type` (`string`/`number`/`boolean`/`string-list`)、`title`、`description`、`required`、`default`、`options`、`min`/`max`、`maxLength`、`pattern` |
-| `tools[].category` | 可选能力分类（小写字母开头，允许数字、`_`、`-`，最长 32 字符） |
-| `tools[].examples` | 可选使用示例（最多 3 条，每条最多 10 个参数；参数值为字符串/数字/布尔/字符串数组并受限；总 JSON 长度不超过 2000） |
+| 字段                                            | 说明                                                                                                                                                                    |
+| ----------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `compatibility.minAppVersion` / `maxAppVersion` | `x.y.z` 语义版本；与宿主 `settings.version` 比较，`min > max` 判无效                                                                                                    |
+| `compatibility.platforms`                       | `win32` / `darwin` / `linux` 子集；当前 `process.platform` 不在其中判不兼容                                                                                             |
+| `permissions`                                   | 新增 `command:provide`、`resource:provide`，与原有 `prompt:append`、`tool:alias` 一起严格校验声明与贡献匹配                                                             |
+| `commands[]`                                    | 声明式命令模板：`name`、`title`、`description`、`template`（支持 `{{config.<key>}}` 与 `{{input}}`），总长度受限                                                        |
+| `resources[]`                                   | 声明式资源内容：`id`、`title`、`description`、`content`（支持 `{{config.<key>}}`），总长度受限                                                                          |
+| `config[]`                                      | 配置项 Schema：`key`、`type` (`string`/`number`/`boolean`/`string-list`)、`title`、`description`、`required`、`default`、`options`、`min`/`max`、`maxLength`、`pattern` |
+| `tools[].category`                              | 可选能力分类（小写字母开头，允许数字、`_`、`-`，最长 32 字符）                                                                                                          |
+| `tools[].examples`                              | 可选使用示例（最多 3 条，每条最多 10 个参数；参数值为字符串/数字/布尔/字符串数组并受限；总 JSON 长度不超过 2000）                                                       |
 
 原有 `prompts`、`tools` 字段保持兼容。`tools` 仍仅允许别名到内置工具；风险等级不得低于目标内置工具；不能占用 `skill`、`plugin_command`、`plugin_resource`、`tool_search`、`tool_load` 等保留名。插件工具对外元数据 `namespace` 固定为插件 id，便于目录检索与按能力分类。
 
@@ -134,19 +134,25 @@ Stage 4 在 Stage 3 的声明式 Plugin 基础上增强 Manifest、生命周期�
 
 ### 5.1 新增/更新 API
 
-| 方法 | 路径 | 说明 |
-| --- | --- | --- |
-| `GET` | `/api/v1/extensions/plugins/:id?workspace=` | 插件详情：`{ plugin, manifest, audit }` |
-| `POST` | `/api/v1/extensions/plugins/install?workspace=` | 安装声明式 manifest（默认禁用） |
-| `PUT` | `/api/v1/extensions/plugins/:id` | 启用 / 禁用（Stage 3 兼容） |
-| `PUT` | `/api/v1/extensions/plugins/:id/config?workspace=` | 校验并保存配置值 |
-| `POST` | `/api/v1/extensions/plugins/:id/upgrade?workspace=` | 升级并自动回滚失败 |
-| `POST` | `/api/v1/extensions/plugins/:id/rollback?workspace=` | 回滚到归档上一版本 |
-| `DELETE` | `/api/v1/extensions/plugins/:id?workspace=` | 卸载项目级 Plugin |
-| `GET` | `/api/v1/extensions` / `refresh` / `audit` | Stage 3 兼容扩展快照与审计 |
-| `GET` | `/api/v1/config/tools/catalog` | 工具目录紧凑摘要/过滤/分页检索（不返回完整 Schema） |
+| 方法     | 路径                                                 | 说明                                                |
+| -------- | ---------------------------------------------------- | --------------------------------------------------- |
+| `GET`    | `/api/v1/extensions/plugins/:id?workspace=`          | 插件详情：`{ plugin, manifest, audit }`             |
+| `POST`   | `/api/v1/extensions/plugins/install?workspace=`      | 安装声明式 manifest（默认禁用）                     |
+| `PUT`    | `/api/v1/extensions/plugins/:id?workspace=`          | 启用 / 禁用（`workspace` 必填）                     |
+| `PUT`    | `/api/v1/extensions/plugins/:id/config?workspace=`   | 校验并保存配置值                                    |
+| `POST`   | `/api/v1/extensions/plugins/:id/upgrade?workspace=`  | 升级并自动回滚失败                                  |
+| `POST`   | `/api/v1/extensions/plugins/:id/rollback?workspace=` | 回滚到归档上一版本                                  |
+| `DELETE` | `/api/v1/extensions/plugins/:id?workspace=`          | 卸载项目级 Plugin                                   |
+| `GET`    | `/api/v1/extensions` / `refresh` / `audit`           | Stage 3 兼容扩展快照与审计                          |
+| `GET`    | `/api/v1/config/tools/catalog`                       | 工具目录紧凑摘要/过滤/分页检索（不返回完整 Schema） |
 
-所有新写路径均落入既有 `/api/v1/extensions` 回环写保护正则与 `trustProxy: false` 校验。
+所有新写路径均落入既有 `/api/v1/extensions` 回环写保护正则与 `trustProxy: false` 校验。所有插件写路由（启停、安装、配置、升级、回滚、卸载）及 service 写方法均强制要求显式有效 `?workspace=`，省略或无效时返回 400 `invalid_request`（不回落到上次刷新的 `this.workspace`）；只读详情接口仍允许省略 `workspace` 做只读查询。
+
+### 5.3 跨工作区隔离与正则安全边界
+
+- **任务级快照绑定**：`createContributedTools` 与 `systemPromptContribution` 均为 async，按任务 `workspaceDir` 现场调用 `scanPlugins`/`scanSkills` 并用 `activePluginEntriesFrom` 过滤已显式启用、权限基线已批准且配置有效的插件；不读取全局 `discoveredPlugins` 作为执行来源。别名工具闭包在每次调用时重扫任务目录，校验启用标志、`approvedPermissions`、配置有效性、风险/权限声明以及 `t.extends === expectedExtends`（捕获的 `target` 不变，目标名变化即 `tool_denied`）。`runtime-engine.ts` 在构建工具和系统 Prompt 处 `await` 这两个方法并显式传入 `workspace`。
+- **项目插件状态隔离**：`settingsKeyFor` 对 `source === "project-agents"` 的插件返回 `ws:` + `sha256(normalizedAbsoluteDir)` 前 32 位十六进制（Windows 路径小写归一化），用户级插件返回 `plugin.id`。`plugins` 启用标志、`pluginConfigs`、`pluginStates`（含 `approvedPermissions` 与 `previous`）全部使用该键读写；`normalizeExtensionSettings` 的 `pluginConfigs`/`pluginStates` 键校验允许裸插件 id 或 `ws:[a-f0-9]{32}`，布尔映射跳过 `__proto__`/`constructor`/`prototype`。旧 store 中按裸 id 存的项目级启用标志不再作用于项目插件（安全回落为默认禁用，需重新显式启用一次）。
+- **配置正则静态防回溯**：`pluginPatternSafetyError` 在 `validatePluginConfigField` 阶段先于任何 `RegExp.test` 执行，`compileSafePluginPattern` 仅在通过静态检查后编译并缓存（上限 256 个条目 FIFO）。允许字面量、字符类、无内部量词/交替的普通组与分隔良好的量词（含固定次数 `{m}`）；拒绝嵌套量词、含量词或交替组的量词组、未由必需普通原子（或固定次数 `{m}`）分隔的相邻量词、超过 32 个量词、反向引用、lookaround、命名捕获/内联标志组。
 
 ### 5.2 配置中心扩展 UI
 
@@ -163,6 +169,7 @@ Stage 4 在 Stage 3 的声明式 Plugin 基础上增强 Manifest、生命周期�
 - 仍仅支持声明式 Plugin 与内置工具别名；不加载第三方代码，不支持 Cordis/L2/L3、插件市场或自动下载安装。
 - 升级归档仅保留单层 `previous`；回滚为显式用户操作，不支持多级历史或跨工作区迁移。
 - 生命周期操作仅支持当前工作区项目级 `.agents/plugins`；用户级 `~/.agents/plugins` 只读发现，不可通过此 API 修改/卸载。
+- 配置 `pattern` 仅支持上述线性安全正则子集（如邮箱、slug、版本号、IP/端口分段等常规校验可正常表达；不支持 lookaround/反向引用/量词交替组与嵌套或相邻量词）。
 - 无代码级沙箱/进程隔离；`plugin_command`/`plugin_resource` 仅为声明式文本内容，不是命令执行器。
 - 动态工具发现是每任务目录快照（不跨任务持久化）；`tool_search` 为简单大小写子串检索，无向量检索；MCP 工具元数据/动态发现延伸与远程接入属 Stage 5；上下文压缩/结构化交接/多 Agent/沙箱/正式评估体系分别属 Stage 6–9/13。
 - 真实第三方生态 E2E、浏览器自动化 UI E2E、真实模型 E2E 仍未验证；Stage 5–13 未开始。

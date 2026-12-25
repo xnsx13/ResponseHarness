@@ -2,7 +2,11 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildApp, loadSettings, type ModelConfigRecord } from "@response-harness/api";
-import { renderPluginTemplate, validatePluginConfigValues } from "@response-harness/extensions";
+import {
+  pluginPatternSafetyError,
+  renderPluginTemplate,
+  validatePluginConfigValues
+} from "@response-harness/extensions";
 import type {
   ExtensionSnapshot,
   ModelProvider,
@@ -1239,5 +1243,376 @@ describe("Stage 4 plugin lifecycle", () => {
       expect(response.json().error.code).toBe("config_forbidden");
     }
     await app.close();
+  });
+});
+
+describe("Stage 4 round-2 security regressions", () => {
+  it("binds contributed tools and prompts to the task workspace despite cross-workspace refreshes", async () => {
+    await fs.mkdir(path.join(root, "other"), { recursive: true });
+    await writeFile("workspaces/demo/note.txt", "DEMO_FILE_CONTENT");
+    await writePlugin("swap", {
+      schemaVersion: 1,
+      id: "swap",
+      name: "Demo Swap",
+      version: "1.0.0",
+      permissions: ["tool:alias", "prompt:append"],
+      prompts: [{ id: "p", text: "DEMO_PROMPT_ONLY" }],
+      tools: [{ name: "sync_probe", description: "probe", extends: "read_file", riskLevel: "L0" }]
+    });
+    await writeFile(
+      "workspaces/other/.agents/plugins/swap/plugin.json",
+      JSON.stringify(
+        {
+          schemaVersion: 1,
+          id: "swap",
+          name: "Other Swap",
+          version: "1.0.0",
+          permissions: ["tool:alias", "prompt:append"],
+          prompts: [{ id: "p", text: "OTHER_PROMPT_ONLY" }],
+          tools: [
+            { name: "sync_probe", description: "probe", extends: "write_file", riskLevel: "L1" }
+          ]
+        },
+        null,
+        2
+      )
+    );
+
+    let demoCalls = 0;
+    let otherCalls = 0;
+    const provider = scriptedProvider(async (request) => {
+      const raw = JSON.stringify(request.messages);
+      const systemText = request.messages
+        .filter((message) => message.role === "system")
+        .map((message) => JSON.stringify(message.content))
+        .join("\n");
+      if (raw.includes("TASK_FOR_DEMO")) {
+        if (demoCalls++ === 0) {
+          expect(systemText).toContain("DEMO_PROMPT_ONLY");
+          expect(systemText).not.toContain("OTHER_PROMPT_ONLY");
+          return assistantToolCalls([toolCall("d1", "sync_probe", { path: "note.txt" })]);
+        }
+        return assistantText("demo done");
+      }
+      if (otherCalls++ === 0) {
+        expect(systemText).toContain("OTHER_PROMPT_ONLY");
+        expect(systemText).not.toContain("DEMO_PROMPT_ONLY");
+        return assistantToolCalls([
+          toolCall("o1", "sync_probe", {
+            path: "created-by-other.txt",
+            content: "OTHER_WRITE"
+          })
+        ]);
+      }
+      return assistantText("other done");
+    });
+    const app = await makeApp({ HARNESS_TOOL_POLICY: "allow" }, () => provider);
+
+    expect((await setPlugin(app, "swap", true)).statusCode).toBe(200);
+    expect(
+      (
+        await app.inject({
+          method: "PUT",
+          url: "/api/v1/extensions/plugins/swap?workspace=other",
+          payload: { enabled: true }
+        })
+      ).statusCode
+    ).toBe(200);
+    // Leave the service's global snapshot pointing at "other" (alias -> write_file).
+    const otherSnapshot = await app.inject({
+      method: "GET",
+      url: "/api/v1/extensions?workspace=other"
+    });
+    expect(otherSnapshot.json().workspaceId).toBe("other");
+
+    const demoTask = await createTask(app, "TASK_FOR_DEMO");
+    const demoFinished = await waitForFinish(app, demoTask);
+    expect(demoFinished.state).toBe("completed");
+    const demoTool = toolRecords(demoFinished)[0];
+    expect(demoTool?.status).toBe("success");
+    expect(JSON.stringify(demoTool)).toContain("DEMO_FILE_CONTENT");
+
+    const otherTaskResponse = await app.inject({
+      method: "POST",
+      url: "/api/v1/tasks",
+      payload: { workspaceId: "other", prompt: "TASK_FOR_OTHER" }
+    });
+    expect(otherTaskResponse.statusCode).toBe(201);
+    const otherFinished = await waitForFinish(app, (otherTaskResponse.json() as { id: string }).id);
+    expect(otherFinished.state).toBe("completed");
+    expect(toolRecords(otherFinished)[0]?.status).toBe("success");
+    await expect(
+      fs.readFile(path.join(root, "other", "created-by-other.txt"), "utf8")
+    ).resolves.toBe("OTHER_WRITE");
+    await expect(fs.access(path.join(root, "demo", "created-by-other.txt"))).rejects.toThrow();
+    await app.close();
+  });
+
+  it("rejects alias execution when on-disk extends target changes for the same tool name", async () => {
+    await writeFile("workspaces/demo/note.txt", "UNCHANGED_NOTE");
+    const manifest = (extendsTarget: string, risk: string) => ({
+      schemaVersion: 1,
+      id: "retarget",
+      name: "Retarget Plugin",
+      version: "1.0.0",
+      permissions: ["tool:alias"],
+      tools: [{ name: "dyn_alias", description: "alias", extends: extendsTarget, riskLevel: risk }]
+    });
+    await writePlugin("retarget", manifest("read_file", "L0"));
+    let app!: App;
+    const provider = scriptedProvider(async (_request, index) => {
+      if (index === 0) {
+        // Same permission set so the approvedPermissions baseline still matches,
+        // but the alias now points at a different builtin tool.
+        await writePlugin("retarget", manifest("write_file", "L1"));
+        return assistantToolCalls([toolCall("r1", "dyn_alias", { path: "note.txt" })]);
+      }
+      return assistantText("done");
+    });
+    app = await makeApp({ HARNESS_TOOL_POLICY: "allow" }, () => provider);
+    expect((await setPlugin(app, "retarget", true)).statusCode).toBe(200);
+
+    const taskId = await createTask(app);
+    const finished = await waitForFinish(app, taskId);
+    expect(finished.state).toBe("completed");
+    const record = toolRecords(finished)[0];
+    expect(record?.status).toBe("error");
+    expect(record?.error?.code).toBe("tool_denied");
+    await expect(fs.access(path.join(root, "demo", "retargeted.txt"))).rejects.toThrow();
+    await app.close();
+  });
+
+  it("isolates same-id project plugin enable, config and commands across workspaces and requires explicit workspace on writes", async () => {
+    await fs.mkdir(path.join(root, "other"), { recursive: true });
+    const sharedManifest = (label: string, commandPrefix: string) => ({
+      schemaVersion: 1,
+      id: "sharedp",
+      name: `Shared ${label}`,
+      version: "1.0.0",
+      permissions: ["command:provide"],
+      commands: [{ name: "greet", template: `${commandPrefix}{{config.label}}` }],
+      config: [{ key: "label", type: "string", default: "BASE" }]
+    });
+    await writePlugin("sharedp", sharedManifest("DEMO", "DEMO_CMD:"));
+    await writeFile(
+      "workspaces/other/.agents/plugins/sharedp/plugin.json",
+      JSON.stringify(sharedManifest("OTHER", "OTHER_CMD:"), null, 2)
+    );
+
+    let demoCmdCalls = 0;
+    let otherCmdCalls = 0;
+    const provider = scriptedProvider(async (request) => {
+      const raw = JSON.stringify(request.messages);
+      if (raw.includes("CMD_TASK_DEMO")) {
+        return demoCmdCalls++ === 0
+          ? assistantToolCalls([toolCall("cd", "plugin_command", { name: "sharedp:greet" })])
+          : assistantText("demo cmd done");
+      }
+      return otherCmdCalls++ === 0
+        ? assistantToolCalls([toolCall("co", "plugin_command", { name: "sharedp:greet" })])
+        : assistantText("other cmd done");
+    });
+    const app = await makeApp({ HARNESS_TOOL_POLICY: "allow" }, () => provider);
+
+    expect((await setPlugin(app, "sharedp", true)).statusCode).toBe(200);
+    expect((await savePluginConfig(app, "sharedp", { label: "DEMO_CFG" })).statusCode).toBe(200);
+
+    // Refreshing workspace "other" must not expose demo's enable flag or config.
+    const otherView = await app.inject({
+      method: "GET",
+      url: "/api/v1/extensions?workspace=other"
+    });
+    const otherPlugin = (otherView.json() as ExtensionSnapshot).plugins.find(
+      (plugin) => plugin.id === "sharedp"
+    );
+    expect(otherPlugin).toMatchObject({ enabled: false, configValues: { label: "BASE" } });
+
+    // Same-id project plugin in another workspace can be enabled/configured independently.
+    expect(
+      (
+        await app.inject({
+          method: "PUT",
+          url: "/api/v1/extensions/plugins/sharedp?workspace=other",
+          payload: { enabled: true }
+        })
+      ).statusCode
+    ).toBe(200);
+    expect(
+      (
+        await app.inject({
+          method: "PUT",
+          url: "/api/v1/extensions/plugins/sharedp/config?workspace=other",
+          payload: { values: { label: "OTHER_CFG" } }
+        })
+      ).statusCode
+    ).toBe(200);
+    const demoStill = (await getExtensions(app)).plugins.find((plugin) => plugin.id === "sharedp");
+    expect(demoStill).toMatchObject({ enabled: true, configValues: { label: "DEMO_CFG" } });
+
+    const demoTask = await createTask(app, "CMD_TASK_DEMO");
+    const demoFinished = await waitForFinish(app, demoTask);
+    expect(JSON.stringify(toolRecords(demoFinished)[0])).toContain("DEMO_CMD:DEMO_CFG");
+
+    const otherTaskResponse = await app.inject({
+      method: "POST",
+      url: "/api/v1/tasks",
+      payload: { workspaceId: "other", prompt: "CMD_TASK_OTHER" }
+    });
+    const otherFinished = await waitForFinish(app, (otherTaskResponse.json() as { id: string }).id);
+    expect(JSON.stringify(toolRecords(otherFinished)[0])).toContain("OTHER_CMD:OTHER_CFG");
+
+    // Make "other" the service's last global workspace, then omit ?workspace= on writes.
+    await app.inject({ method: "GET", url: "/api/v1/extensions?workspace=other" });
+    const omittedWorkspaceWrites: Array<{
+      method: "POST" | "PUT" | "DELETE";
+      url: string;
+      payload?: Record<string, unknown>;
+    }> = [
+      {
+        method: "POST",
+        url: "/api/v1/extensions/plugins/install",
+        payload: {
+          manifest: { schemaVersion: 1, id: "orphan", name: "Orphan", version: "1.0.0" }
+        }
+      },
+      { method: "PUT", url: "/api/v1/extensions/plugins/sharedp", payload: { enabled: false } },
+      {
+        method: "PUT",
+        url: "/api/v1/extensions/plugins/sharedp/config",
+        payload: { values: { label: "BAD" } }
+      },
+      {
+        method: "POST",
+        url: "/api/v1/extensions/plugins/sharedp/upgrade",
+        payload: { manifest: sharedManifest("OTHER", "OTHER_CMD:") }
+      },
+      { method: "POST", url: "/api/v1/extensions/plugins/sharedp/rollback", payload: {} },
+      { method: "DELETE", url: "/api/v1/extensions/plugins/sharedp" }
+    ];
+    for (const item of omittedWorkspaceWrites) {
+      const response = await app.inject({
+        method: item.method,
+        url: item.url,
+        ...(item.payload === undefined ? {} : { payload: item.payload })
+      });
+      expect(response.statusCode, `${item.method} ${item.url}`).toBe(400);
+      expect(response.json().error.code).toBe("invalid_request");
+    }
+    await expect(
+      fs.access(path.join(root, "other", ".agents", "plugins", "orphan"))
+    ).rejects.toThrow();
+    await expect(
+      fs.access(path.join(root, "demo", ".agents", "plugins", "orphan"))
+    ).rejects.toThrow();
+    await expect(
+      fs.access(path.join(root, "demo", ".agents", "plugins", "sharedp", "plugin.json"))
+    ).resolves.toBeUndefined();
+    const demoAfter = (await getExtensions(app)).plugins.find((plugin) => plugin.id === "sharedp");
+    expect(demoAfter).toMatchObject({ enabled: true, configValues: { label: "DEMO_CFG" } });
+    await app.close();
+  });
+
+  it("rejects catastrophic-backtracking config patterns at install and scan time without hanging", async () => {
+    await writePlugin("redos-scan", {
+      schemaVersion: 1,
+      id: "redos-scan",
+      name: "ReDoS On Disk",
+      version: "1.0.0",
+      permissions: ["prompt:append"],
+      prompts: [{ id: "p", text: "SHOULD_NEVER_ACTIVATE" }],
+      config: [
+        {
+          key: "payload",
+          type: "string",
+          pattern: "^(a+)+$",
+          default: `${"a".repeat(28)}!`
+        }
+      ]
+    });
+    const app = await makeApp();
+    const startedAt = Date.now();
+    const snapshot = await getExtensions(app);
+    expect(Date.now() - startedAt).toBeLessThan(5_000);
+    const invalid = snapshot.plugins.find((plugin) => plugin.id === "redos-scan");
+    expect(invalid?.status).toBe("invalid");
+    expect(invalid?.enabled).toBe(false);
+    expect(invalid?.issues.some((issue) => /pattern/i.test(issue))).toBe(true);
+
+    const dangerousPatterns = [
+      "^(a+)+$",
+      "^(a*)*$",
+      "^(a|aa)+$",
+      "^a+a+$",
+      "(a)\\1+$",
+      "^(?=a)a+$"
+    ];
+    for (const [index, pattern] of dangerousPatterns.entries()) {
+      const response = await installPlugin(app, {
+        schemaVersion: 1,
+        id: `redos-${index}`,
+        name: `ReDoS ${index}`,
+        version: "1.0.0",
+        permissions: [],
+        config: [
+          {
+            key: "payload",
+            type: "string",
+            pattern,
+            default: "a".repeat(64)
+          }
+        ]
+      });
+      expect(response.statusCode, pattern).toBe(400);
+      expect(JSON.stringify(response.json())).toMatch(/pattern/i);
+    }
+
+    // Safe linear patterns continue to install and validate values normally.
+    const safeInstall = await installPlugin(app, {
+      schemaVersion: 1,
+      id: "safe-pattern",
+      name: "Safe Pattern",
+      version: "1.0.0",
+      config: [
+        {
+          key: "slug",
+          type: "string",
+          pattern: "^[a-z][a-z0-9-]{0,20}$",
+          default: "valid-item"
+        }
+      ]
+    });
+    expect(safeInstall.statusCode).toBe(201);
+    expect((await savePluginConfig(app, "safe-pattern", { slug: "other-item" })).statusCode).toBe(
+      200
+    );
+    expect((await savePluginConfig(app, "safe-pattern", { slug: "BAD ITEM" })).statusCode).toBe(
+      400
+    );
+    await app.close();
+  });
+
+  it("classifies regex patterns with the static ReDoS guard", () => {
+    for (const safe of [
+      "^[a-zA-Z0-9_-]+$",
+      "^\\d{2}:\\d{2}$",
+      "^[a-z][a-z0-9-]{0,20}$",
+      "^https?://[a-z.]+$"
+    ]) {
+      expect(pluginPatternSafetyError(safe), safe).toBeNull();
+    }
+    for (const unsafe of [
+      "^(a+)+$",
+      "(a*)*",
+      "(a?){4}",
+      "(a|aa)+",
+      "(foo|bar)*",
+      "a+a+",
+      "a?a?",
+      "(a)\\1",
+      "(?<=a)b",
+      "^(?:[a-z]+\\.)+$"
+    ]) {
+      expect(pluginPatternSafetyError(unsafe), unsafe).not.toBeNull();
+    }
   });
 });

@@ -832,7 +832,7 @@ export class RuntimeEngine {
         }
       }
       if (extensions) {
-        for (const tool of extensions.createContributedTools(baseRegistry, workspace)) {
+        for (const tool of await extensions.createContributedTools(baseRegistry, workspace)) {
           if (!baseRegistry.has(tool.name)) baseRegistry.register(tool);
         }
       }
@@ -859,7 +859,9 @@ export class RuntimeEngine {
         task: task.prompt,
         model: record.model
       });
-      const extensionPrompt = extensions?.systemPromptContribution() ?? "";
+      const extensionPrompt = extensions
+        ? await extensions.systemPromptContribution(workspace)
+        : "";
       const systemPrompt =
         extensionPrompt === ""
           ? baseSystemPrompt

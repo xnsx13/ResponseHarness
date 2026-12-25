@@ -23,50 +23,50 @@
 
 官方资料均来自 Anthropic 工程/研究公开文章；表中“吸收主题”只描述工程模式，不引用其基准数字。
 
-| # | 参考主题 | 官方资料 | 正式需求 ID | 主责阶段 | 与既有需求的重叠 |
-| --- | --- | --- | --- | --- | --- |
-| 1 | Building Effective Agents | <https://www.anthropic.com/engineering/building-effective-agents> | AR1 | Stage 6 | A5（Workflow 定义）、C15（Agent Loop）、C25（Multi-Agent，后续阶段） |
-| 2 | Effective Context Engineering | <https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents> | AR2、AR5 | Stage 8（并协同 Stage 6） | C21（Context Engine，MISSING）、C16（预算）、Stage 2 检查点 |
-| 3 | Writing Effective Tools for Agents | <https://www.anthropic.com/engineering/writing-tools-for-agents> | AR3 | Stage 4（MCP 侧延伸至 Stage 5） | A4、C17、D29、E37/E42/E43 |
-| 4 | Advanced Tool Use | <https://www.anthropic.com/engineering/advanced-tool-use> | AR3、AR4 | Stage 4（MCP 侧延伸至 Stage 5） | A4、C17、E37/E42/E43 |
-| 5 | Code Execution with MCP | <https://www.anthropic.com/engineering/code-execution-with-mcp> | AR3、AR7（Stage 5/9 边界） | Stage 5（隔离强化在 Stage 9） | E42、G53/G55、C17 |
-| 6 | Agent Skills | <https://www.anthropic.com/engineering/equipping-agents-for-the-real-world-with-agent-skills> | AR3、AR4（渐进披露与工具元数据） | Stage 4（Skills 基础沿用 Stage 3） | E39/E40/E41、E37/E43 |
-| 7 | Effective Harnesses for Long-Running Agents | <https://www.anthropic.com/engineering/effective-harnesses-for-long-running-agents> | AR5 | Stage 6、Stage 8 | C19（显式阶段状态）、C24、H62（恢复） |
-| 8 | Harness Design for Apps | <https://www.anthropic.com/engineering/harness-design-for-apps> | AR1、AR5、AR8（呈现与审查） | Stage 6、Stage 11、Stage 13 | A5、C27、F47、H65 |
-| 9 | Scaling Managed Agents | <https://www.anthropic.com/engineering/scaling-managed-agents> | AR6、AR8（预算/隔离/评估） | Stage 7、Stage 11、Stage 13 | C25、H61/H62、F47、H63/H64 |
-| 10 | Demystifying Evals | <https://www.anthropic.com/engineering/demystifying-evals-for-ai-agents> | AR8 | Stage 13 | H65、C23/C28、Stage 2/3/4 测试体系 |
-| 11 | Sandboxing and Agent Containment | <https://www.anthropic.com/engineering/sandboxing-and-agent-containment> | AR7 | Stage 9（协作边界在 Stage 5） | G51/G52、G53/G55、E42/E43 |
-| 12 | Multi-Agent Collaboration | <https://www.anthropic.com/engineering/multi-agent-research-system> | AR6 | Stage 7 | C25、C24、C27、Stage 6 事件协议 |
-| 13 | Differential Testing and Large-scale Engineering | <https://www.anthropic.com/engineering/differential-testing> | AR9 | Stage 13 | H65、G53/G54、H63、CI 安装/启动/卸载校验 |
+| #   | 参考主题                                         | 官方资料                                                                                      | 正式需求 ID                      | 主责阶段                           | 与既有需求的重叠                                                     |
+| --- | ------------------------------------------------ | --------------------------------------------------------------------------------------------- | -------------------------------- | ---------------------------------- | -------------------------------------------------------------------- |
+| 1   | Building Effective Agents                        | <https://www.anthropic.com/engineering/building-effective-agents>                             | AR1                              | Stage 6                            | A5（Workflow 定义）、C15（Agent Loop）、C25（Multi-Agent，后续阶段） |
+| 2   | Effective Context Engineering                    | <https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents>           | AR2、AR5                         | Stage 8（并协同 Stage 6）          | C21（Context Engine，MISSING）、C16（预算）、Stage 2 检查点          |
+| 3   | Writing Effective Tools for Agents               | <https://www.anthropic.com/engineering/writing-tools-for-agents>                              | AR3                              | Stage 4（MCP 侧延伸至 Stage 5）    | A4、C17、D29、E37/E42/E43                                            |
+| 4   | Advanced Tool Use                                | <https://www.anthropic.com/engineering/advanced-tool-use>                                     | AR3、AR4                         | Stage 4（MCP 侧延伸至 Stage 5）    | A4、C17、E37/E42/E43                                                 |
+| 5   | Code Execution with MCP                          | <https://www.anthropic.com/engineering/code-execution-with-mcp>                               | AR3、AR7（Stage 5/9 边界）       | Stage 5（隔离强化在 Stage 9）      | E42、G53/G55、C17                                                    |
+| 6   | Agent Skills                                     | <https://www.anthropic.com/engineering/equipping-agents-for-the-real-world-with-agent-skills> | AR3、AR4（渐进披露与工具元数据） | Stage 4（Skills 基础沿用 Stage 3） | E39/E40/E41、E37/E43                                                 |
+| 7   | Effective Harnesses for Long-Running Agents      | <https://www.anthropic.com/engineering/effective-harnesses-for-long-running-agents>           | AR5                              | Stage 6、Stage 8                   | C19（显式阶段状态）、C24、H62（恢复）                                |
+| 8   | Harness Design for Apps                          | <https://www.anthropic.com/engineering/harness-design-for-apps>                               | AR1、AR5、AR8（呈现与审查）      | Stage 6、Stage 11、Stage 13        | A5、C27、F47、H65                                                    |
+| 9   | Scaling Managed Agents                           | <https://www.anthropic.com/engineering/scaling-managed-agents>                                | AR6、AR8（预算/隔离/评估）       | Stage 7、Stage 11、Stage 13        | C25、H61/H62、F47、H63/H64                                           |
+| 10  | Demystifying Evals                               | <https://www.anthropic.com/engineering/demystifying-evals-for-ai-agents>                      | AR8                              | Stage 13                           | H65、C23/C28、Stage 2/3/4 测试体系                                   |
+| 11  | Sandboxing and Agent Containment                 | <https://www.anthropic.com/engineering/sandboxing-and-agent-containment>                      | AR7                              | Stage 9（协作边界在 Stage 5）      | G51/G52、G53/G55、E42/E43                                            |
+| 12  | Multi-Agent Collaboration                        | <https://www.anthropic.com/engineering/multi-agent-research-system>                           | AR6                              | Stage 7                            | C25、C24、C27、Stage 6 事件协议                                      |
+| 13  | Differential Testing and Large-scale Engineering | <https://www.anthropic.com/engineering/differential-testing>                                  | AR9                              | Stage 13                           | H65、G53/G54、H63、CI 安装/启动/卸载校验                             |
 
 ### 2.1 阶段归属总览（不新增阶段）
 
-| 阶段 | 本次纳入的 AR 需求 | 说明 |
-| --- | --- | --- |
-| Stage 4 Plugins 增强（当前 PR #6，未合并） | AR3、AR4（工具元数据/示例/分类/命名空间、目录检索、可选动态发现） | 本阶段唯一已启动的实现范围；其余 AR 仅纳入计划 |
-| Stage 5 MCP 增强 | AR3、AR4（MCP 工具元数据进入目录/动态发现）、AR7（不可信 MCP 输出边界） | MCP 仍不是沙箱；远程传输与网络策略与 Stage 9 协调 |
-| Stage 6 Workflow | AR1（确定性 Workflow/Agent 分层与模式）、AR5（结构化阶段、完成条件、恢复/交接） | 复用 A5 定义与 Stage 2 Runtime |
-| Stage 7 Multi-Agent | AR6（主 Agent 拆分/汇总、隔离子上下文、并行、冲突协调、预算） | 复用 Stage 6 事件与 Stage 2 审批 |
-| Stage 8 Memory | AR2（上下文预算/压缩/摘要/来源与信任标记）、AR5（结构化会话交接） | 与 C21 Context Engine 合并设计，不重复造上下文层 |
-| Stage 9 Sandbox | AR7（文件系统/网络/秘密隔离、不可信输出与 Prompt Injection 边界） | 保留审批、风险与路径安全，不把审批弱化为沙箱替代品 |
-| Stage 11 Windows 工作台 | AR5/AR6/AR8 的 UI 呈现（阶段状态、Agent 树、评估/轨迹审查、审批与预算） | 基于 Stage 6/7/10 稳定事件协议 |
-| Stage 13 稳定性/评估/发布 | AR8（确定性/多轮/轨迹/最终状态/安全边界评估与回归集）、AR9（差分测试与规模化工程验证） | 与 H65、CI 发布门槛合并 |
+| 阶段                                       | 本次纳入的 AR 需求                                                                     | 说明                                               |
+| ------------------------------------------ | -------------------------------------------------------------------------------------- | -------------------------------------------------- |
+| Stage 4 Plugins 增强（当前 PR #6，未合并） | AR3、AR4（工具元数据/示例/分类/命名空间、目录检索、可选动态发现）                      | 本阶段唯一已启动的实现范围；其余 AR 仅纳入计划     |
+| Stage 5 MCP 增强                           | AR3、AR4（MCP 工具元数据进入目录/动态发现）、AR7（不可信 MCP 输出边界）                | MCP 仍不是沙箱；远程传输与网络策略与 Stage 9 协调  |
+| Stage 6 Workflow                           | AR1（确定性 Workflow/Agent 分层与模式）、AR5（结构化阶段、完成条件、恢复/交接）        | 复用 A5 定义与 Stage 2 Runtime                     |
+| Stage 7 Multi-Agent                        | AR6（主 Agent 拆分/汇总、隔离子上下文、并行、冲突协调、预算）                          | 复用 Stage 6 事件与 Stage 2 审批                   |
+| Stage 8 Memory                             | AR2（上下文预算/压缩/摘要/来源与信任标记）、AR5（结构化会话交接）                      | 与 C21 Context Engine 合并设计，不重复造上下文层   |
+| Stage 9 Sandbox                            | AR7（文件系统/网络/秘密隔离、不可信输出与 Prompt Injection 边界）                      | 保留审批、风险与路径安全，不把审批弱化为沙箱替代品 |
+| Stage 11 Windows 工作台                    | AR5/AR6/AR8 的 UI 呈现（阶段状态、Agent 树、评估/轨迹审查、审批与预算）                | 基于 Stage 6/7/10 稳定事件协议                     |
+| Stage 13 稳定性/评估/发布                  | AR8（确定性/多轮/轨迹/最终状态/安全边界评估与回归集）、AR9（差分测试与规模化工程验证） | 与 H65、CI 发布门槛合并                            |
 
 ## 3. AR 需求矩阵（正式验收口径）
 
 状态只反映**当前代码事实**：Stage 4 分支证据尚未合并，因此 AR3/AR4 记为 PARTIAL；Stage 5–13 需求尚未开始，但已有基础能力支撑的条目按真实覆盖记 PARTIAL，无实现记 MISSING。
 
-| ID | 正式要求 | 来源主题 | 阶段 | 依赖 | 当前状态 | 现有重叠与证据 | 验收标准（摘要） |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| AR1 | Agent/Workflow 分层：确定性简单任务优先 Workflow，复杂/动态任务使用 Agent；落地 Prompt Chaining、Routing、Parallelization、Orchestrator-Workers、Evaluator-Optimizer 模式；禁止无意义 Agent 调用 | 1 | Stage 6（UI 呈现 Stage 11） | A5、Stage 2 Runtime、C15 | **MISSING** | 仅有 Stage 1 Workflow 定义与校验（A5 PARTIAL）；无执行器/模式选择 | 配置化选择模式；确定性步骤可无模型调用执行；模式行为、失败策略、暂停/恢复/取消、预算与工具权限测试；事件可重放 |
-| AR2 | 上下文工程：上下文预算管理、按需检索、历史压缩/摘要，保留决策/约束/任务状态/未结问题，记录来源与信任级别 | 2 | Stage 8（协同 Stage 6） | C21、C16、Stage 2 Runtime | **PARTIAL** | 已有 `AgentBudget`、消息/工具输出字节截断与事件持久化；无压缩、摘要、项目摘要、来源/信任标记 | 显式预算与可配置压缩；压缩后关键决策/约束/未结项保留断言；来源/信任元数据可追踪；不可信输出不升级为指令；超预算安全停止测试 |
-| AR3 | 高效工具系统：清晰名称/描述/参数约束、使用示例、命名空间与能力分类；限制超大结果，支持分页/过滤/摘要，避免重复/无意义细粒度调用；MCP/Skill/Plugin 工具统一元数据 | 3、4、5、6 | Stage 4（完成元数据/目录）；Stage 5（MCP 延伸） | A4、C17、E37/E39/E40/E42/E43 | **PARTIAL**（Stage 4 分支证据，未合并） | 分支 `716ad0b`：插件工具 `category`/`examples`/`namespace`、模型描述含示例、`GET /api/v1/config/tools/catalog` 摘要/过滤/分页、`tests/agent-reference.test.ts`；既有工具输出截断 | 元数据校验与模型可见描述测试；目录摘要不含完整 Schema；分页/过滤/失效可见性测试；超大输出受限；MCP 工具经 Stage 5 同样纳入 |
-| AR4 | 动态工具发现：目录检索、按需加载工具 Schema、发现结果缓存与失效；不无条件暴露全部定义（可配置）；不扩张 Agent allowlist/风险/审批 | 4、6 | Stage 4（MCP 延伸 Stage 5） | AR3、A4、C17 | **PARTIAL**（Stage 4 分支证据，未合并） | 分支 `716ad0b`：Agent `toolDiscovery: "all"\|"dynamic"`、`tool_search`/`tool_load`、每任务快照缓存、`activateTools`、统一 Instrument/审批；`tests/agent-reference.test.ts` 覆盖初始工具集、按需加载、allowlist 拒绝、L1 审批保留 | 默认 `all` 行为不回归；`dynamic` 首轮仅暴露发现工具；加载后才可调用；allowlist 外工具检索/加载/调用均拒绝；加载工具仍触发审批/风险/配置禁用检查；新任务/目录实例使缓存自然失效 |
-| AR5 | 长任务：状态持久化、结构化阶段/完成条件、中断/恢复/重试、会话交接信息；恢复不重复已完成不可逆操作；关键状态变更审计 | 7、8、2 | Stage 6、Stage 8（Stage 11 呈现） | Stage 2 Runtime、C19、Stage 8 | **PARTIAL** | Stage 2 已有 checkpoint/暂停恢复/事件日志与跨重启恢复测试；缺显式阶段状态、交接包、不可逆操作幂等账本 | 阶段状态合法迁移与非法转换测试；重启恢复继续不重复已完成副作用；交接信息含决策/约束/未结项且可校验；关键状态变化可审计；预算/超时/取消传播测试 |
-| AR6 | 多 Agent：主 Agent 拆分/汇总、子 Agent 上下文隔离、独立任务并行、依赖/冲突检测、共享文件协调、成本/Token/时间预算；子 Agent 不越权 | 12、9 | Stage 7（UI 呈现 Stage 11） | Stage 6、Stage 2 Runtime、C25 | **MISSING** | 仅单 Agent（C25 MISSING）；有单 Agent 预算/审批/事件基础 | 子任务隔离与非授权工具拒绝测试；并发与写操作串行/冲突检测；取消/超时传播；子 Agent 预算上限与汇总；审批复用同一策略；事件可重放 |
-| AR7 | 沙箱与安全边界：文件系统隔离、网络限制、敏感信息保护；不可信工具输出与用户指令分离；防 Prompt Injection 提权；保留人工审批/安全策略；自动化审批不得绕过硬边界 | 11、5、3 | Stage 9（MCP 边界协同 Stage 5） | G51/G52、G53/G55、Stage 5 | **PARTIAL** | 已有路径/符号链接/凭据防护（G51）、命令逐次审批与环境允许列表（G52）、审批/风险底线；无 OS 沙箱/网络策略，未形成统一信任边界 | 逃逸/路径/符号链接/资源耗尽/网络阻断/秘密读取拒绝测试；工具输出标记不可信且不能改变权限/审批；MCP/Plugin/命令均纳入边界；自动化审批遇硬边界拒绝；审计可追踪 |
-| AR8 | Agent 评估：确定性自动评估、多轮任务评估、工具轨迹校验、最终环境状态校验、错误恢复与安全边界校验、回归集与能力集 | 10、8、9 | Stage 13（底层测试体系持续建设） | H65、C23/C28、各阶段测试 | **PARTIAL** | 已有 Vitest 确定性测试、脚本化 Provider 多轮轨迹断言、最终文件/状态断言、安全回归（含 Stage 4 新增 4 项）；无正式评估框架、数据集/指标/趋势 | 定义可重复评估集（能力+回归）；断言工具调用序列与最终环境状态；覆盖错误恢复/审批/权限/沙箱边界；CI 记录结果并可比较；真实模型评估在 B14 解除后补 |
-| AR9 | 差分测试与规模化工程：对照参考实现/预期夹具的差分验证、规模/负载/长时间运行测试、安装/升级/回滚/回归验证纳入发布门槛 | 13、10 | Stage 13 | H65、CI、Stage 9/12 | **MISSING** | 已有 Windows CI 安装/启动/验证/卸载、脚本化 Provider/Mock 测试与恢复测试；无差分测试框架、规模化/长稳数据集 | 建立差分/基准夹具与可重复命令；规模化/长稳/故障注入测试；与既有 CI 门槛合并；记录变异/回归检出证据；不引用外部文章数字作为指标 |
+| ID  | 正式要求                                                                                                                                                                                         | 来源主题   | 阶段                                            | 依赖                          | 当前状态                                | 现有重叠与证据                                                                                                                                                                                                                   | 验收标准（摘要）                                                                                                                                                               |
+| --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------- | ----------------------------------------------- | ----------------------------- | --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| AR1 | Agent/Workflow 分层：确定性简单任务优先 Workflow，复杂/动态任务使用 Agent；落地 Prompt Chaining、Routing、Parallelization、Orchestrator-Workers、Evaluator-Optimizer 模式；禁止无意义 Agent 调用 | 1          | Stage 6（UI 呈现 Stage 11）                     | A5、Stage 2 Runtime、C15      | **MISSING**                             | 仅有 Stage 1 Workflow 定义与校验（A5 PARTIAL）；无执行器/模式选择                                                                                                                                                                | 配置化选择模式；确定性步骤可无模型调用执行；模式行为、失败策略、暂停/恢复/取消、预算与工具权限测试；事件可重放                                                                 |
+| AR2 | 上下文工程：上下文预算管理、按需检索、历史压缩/摘要，保留决策/约束/任务状态/未结问题，记录来源与信任级别                                                                                         | 2          | Stage 8（协同 Stage 6）                         | C21、C16、Stage 2 Runtime     | **PARTIAL**                             | 已有 `AgentBudget`、消息/工具输出字节截断与事件持久化；无压缩、摘要、项目摘要、来源/信任标记                                                                                                                                     | 显式预算与可配置压缩；压缩后关键决策/约束/未结项保留断言；来源/信任元数据可追踪；不可信输出不升级为指令；超预算安全停止测试                                                    |
+| AR3 | 高效工具系统：清晰名称/描述/参数约束、使用示例、命名空间与能力分类；限制超大结果，支持分页/过滤/摘要，避免重复/无意义细粒度调用；MCP/Skill/Plugin 工具统一元数据                                 | 3、4、5、6 | Stage 4（完成元数据/目录）；Stage 5（MCP 延伸） | A4、C17、E37/E39/E40/E42/E43  | **PARTIAL**（Stage 4 分支证据，未合并） | 分支 `716ad0b`：插件工具 `category`/`examples`/`namespace`、模型描述含示例、`GET /api/v1/config/tools/catalog` 摘要/过滤/分页、`tests/agent-reference.test.ts`；既有工具输出截断                                                 | 元数据校验与模型可见描述测试；目录摘要不含完整 Schema；分页/过滤/失效可见性测试；超大输出受限；MCP 工具经 Stage 5 同样纳入                                                     |
+| AR4 | 动态工具发现：目录检索、按需加载工具 Schema、发现结果缓存与失效；不无条件暴露全部定义（可配置）；不扩张 Agent allowlist/风险/审批                                                                | 4、6       | Stage 4（MCP 延伸 Stage 5）                     | AR3、A4、C17                  | **PARTIAL**（Stage 4 分支证据，未合并） | 分支 `716ad0b`：Agent `toolDiscovery: "all"\|"dynamic"`、`tool_search`/`tool_load`、每任务快照缓存、`activateTools`、统一 Instrument/审批；`tests/agent-reference.test.ts` 覆盖初始工具集、按需加载、allowlist 拒绝、L1 审批保留 | 默认 `all` 行为不回归；`dynamic` 首轮仅暴露发现工具；加载后才可调用；allowlist 外工具检索/加载/调用均拒绝；加载工具仍触发审批/风险/配置禁用检查；新任务/目录实例使缓存自然失效 |
+| AR5 | 长任务：状态持久化、结构化阶段/完成条件、中断/恢复/重试、会话交接信息；恢复不重复已完成不可逆操作；关键状态变更审计                                                                              | 7、8、2    | Stage 6、Stage 8（Stage 11 呈现）               | Stage 2 Runtime、C19、Stage 8 | **PARTIAL**                             | Stage 2 已有 checkpoint/暂停恢复/事件日志与跨重启恢复测试；缺显式阶段状态、交接包、不可逆操作幂等账本                                                                                                                            | 阶段状态合法迁移与非法转换测试；重启恢复继续不重复已完成副作用；交接信息含决策/约束/未结项且可校验；关键状态变化可审计；预算/超时/取消传播测试                                 |
+| AR6 | 多 Agent：主 Agent 拆分/汇总、子 Agent 上下文隔离、独立任务并行、依赖/冲突检测、共享文件协调、成本/Token/时间预算；子 Agent 不越权                                                               | 12、9      | Stage 7（UI 呈现 Stage 11）                     | Stage 6、Stage 2 Runtime、C25 | **MISSING**                             | 仅单 Agent（C25 MISSING）；有单 Agent 预算/审批/事件基础                                                                                                                                                                         | 子任务隔离与非授权工具拒绝测试；并发与写操作串行/冲突检测；取消/超时传播；子 Agent 预算上限与汇总；审批复用同一策略；事件可重放                                                |
+| AR7 | 沙箱与安全边界：文件系统隔离、网络限制、敏感信息保护；不可信工具输出与用户指令分离；防 Prompt Injection 提权；保留人工审批/安全策略；自动化审批不得绕过硬边界                                    | 11、5、3   | Stage 9（MCP 边界协同 Stage 5）                 | G51/G52、G53/G55、Stage 5     | **PARTIAL**                             | 已有路径/符号链接/凭据防护（G51）、命令逐次审批与环境允许列表（G52）、审批/风险底线；无 OS 沙箱/网络策略，未形成统一信任边界                                                                                                     | 逃逸/路径/符号链接/资源耗尽/网络阻断/秘密读取拒绝测试；工具输出标记不可信且不能改变权限/审批；MCP/Plugin/命令均纳入边界；自动化审批遇硬边界拒绝；审计可追踪                    |
+| AR8 | Agent 评估：确定性自动评估、多轮任务评估、工具轨迹校验、最终环境状态校验、错误恢复与安全边界校验、回归集与能力集                                                                                 | 10、8、9   | Stage 13（底层测试体系持续建设）                | H65、C23/C28、各阶段测试      | **PARTIAL**                             | 已有 Vitest 确定性测试、脚本化 Provider 多轮轨迹断言、最终文件/状态断言、安全回归（含 Stage 4 新增 4 项）；无正式评估框架、数据集/指标/趋势                                                                                      | 定义可重复评估集（能力+回归）；断言工具调用序列与最终环境状态；覆盖错误恢复/审批/权限/沙箱边界；CI 记录结果并可比较；真实模型评估在 B14 解除后补                               |
+| AR9 | 差分测试与规模化工程：对照参考实现/预期夹具的差分验证、规模/负载/长时间运行测试、安装/升级/回滚/回归验证纳入发布门槛                                                                             | 13、10     | Stage 13                                        | H65、CI、Stage 9/12           | **MISSING**                             | 已有 Windows CI 安装/启动/验证/卸载、脚本化 Provider/Mock 测试与恢复测试；无差分测试框架、规模化/长稳数据集                                                                                                                      | 建立差分/基准夹具与可重复命令；规模化/长稳/故障注入测试；与既有 CI 门槛合并；记录变异/回归检出证据；不引用外部文章数字作为指标                                                 |
 
 矩阵计数同步：在原 66 项基础上新增 AR1–AR9 共 9 项，总数为 **75 项：DONE 24、PARTIAL 28、SCAFFOLD 0、MISSING 20、BLOCKED 2、NEEDS_CONFIRMATION 1**。AR 状态均按真实覆盖与未合并分支证据判定，不虚标 DONE。
 
@@ -97,18 +97,18 @@
 
 ### 4.4 不适用或明确拒绝采用的设计
 
-| 设计 | 结论 | 原因 |
-| --- | --- | --- |
-| Cordis 插件模块、DSH L2 服务/API 扩展、L3 客户端/UI 扩展 | **明确拒绝（BLOCKED / 路线 B 不支持）** | ADR-0001 已决；独立运行时安全边界；不因参考文章或生态压力改变 |
-| 在 Plugin 中加载/执行任意第三方代码或外部进程 | **明确拒绝** | 保持声明式 manifest 与受控贡献；代码执行/沙箱属 Stage 9 独立能力 |
-| 由模型/插件自报或降低工具风险等级、跳过审批 | **明确拒绝** | 风险只增、审批与回环写保护是硬边界；发现/加载/元数据不得改变权限 |
-| 动态发现作为扩权通道（暴露 allowlist 之外工具或绕过配置禁用） | **明确拒绝** | 目录只基于已配置且已 allowlist 的工具快照；加载后仍走统一 Instrument/审批 |
-| 自动化审批/Agent 自主决策绕过安全硬边界或沙箱策略 | **明确拒绝** | 自动化只能加速合规流程，不能突破风险、路径、凭据、网络或审批硬约束 |
-| 把 MCP、Docker 或声明式 Plugin 描述为安全沙箱 | **明确拒绝** | 沙箱属于 Stage 9；对外表述必须区分工具接入与隔离执行 |
-| 为压缩上下文静默丢弃关键决策/约束/未结问题，或把工具输出当作更高优先级指令 | **明确拒绝** | 违反上下文工程与信任边界要求；必须有保留/摘要/来源标记与测试 |
-| 子 Agent 独立突破主 Agent 的工具/预算/审批策略 | **明确拒绝** | 编排不得成为越权路径；子 Agent 复用同一安全策略并有预算上限 |
-| 将参考文章中的实验数据/基准数字作为 Response Harness 验收指标或性能承诺 | **明确拒绝** | 本项目只以可复现本地测试、构建、Windows CI 与真实场景验收为准 |
-| 在未完成认证/租户隔离/沙箱前开放公网或多租户 | **明确拒绝** | 延续架构与安全基线（Stage 12/13 前置条件） |
+| 设计                                                                       | 结论                                    | 原因                                                                      |
+| -------------------------------------------------------------------------- | --------------------------------------- | ------------------------------------------------------------------------- |
+| Cordis 插件模块、DSH L2 服务/API 扩展、L3 客户端/UI 扩展                   | **明确拒绝（BLOCKED / 路线 B 不支持）** | ADR-0001 已决；独立运行时安全边界；不因参考文章或生态压力改变             |
+| 在 Plugin 中加载/执行任意第三方代码或外部进程                              | **明确拒绝**                            | 保持声明式 manifest 与受控贡献；代码执行/沙箱属 Stage 9 独立能力          |
+| 由模型/插件自报或降低工具风险等级、跳过审批                                | **明确拒绝**                            | 风险只增、审批与回环写保护是硬边界；发现/加载/元数据不得改变权限          |
+| 动态发现作为扩权通道（暴露 allowlist 之外工具或绕过配置禁用）              | **明确拒绝**                            | 目录只基于已配置且已 allowlist 的工具快照；加载后仍走统一 Instrument/审批 |
+| 自动化审批/Agent 自主决策绕过安全硬边界或沙箱策略                          | **明确拒绝**                            | 自动化只能加速合规流程，不能突破风险、路径、凭据、网络或审批硬约束        |
+| 把 MCP、Docker 或声明式 Plugin 描述为安全沙箱                              | **明确拒绝**                            | 沙箱属于 Stage 9；对外表述必须区分工具接入与隔离执行                      |
+| 为压缩上下文静默丢弃关键决策/约束/未结问题，或把工具输出当作更高优先级指令 | **明确拒绝**                            | 违反上下文工程与信任边界要求；必须有保留/摘要/来源标记与测试              |
+| 子 Agent 独立突破主 Agent 的工具/预算/审批策略                             | **明确拒绝**                            | 编排不得成为越权路径；子 Agent 复用同一安全策略并有预算上限               |
+| 将参考文章中的实验数据/基准数字作为 Response Harness 验收指标或性能承诺    | **明确拒绝**                            | 本项目只以可复现本地测试、构建、Windows CI 与真实场景验收为准             |
+| 在未完成认证/租户隔离/沙箱前开放公网或多租户                               | **明确拒绝**                            | 延续架构与安全基线（Stage 12/13 前置条件）                                |
 
 ## 5. 通用开发与验收标准（适用于所有 AR 需求）
 
@@ -127,7 +127,7 @@
 - 目录检索：`GET /api/v1/config/tools/catalog?query=&origin=&riskLevel=&category=&limit=&offset=` 返回紧凑摘要、摘要截断 200 字符、分页与 `nextOffset`，不返回完整参数 Schema；扩展贡献实时读取，启用/禁用即时反映。
 - 可选动态发现：`AgentConfig.toolDiscovery`（`"all"` 默认 / `"dynamic"`）；动态模式初始仅向模型暴露 `tool_search` 与 `tool_load`（L0），目录基于已应用 Tool 配置与 allowlist 的注册表快照，每任务独立缓存；`tool_load` 返回完整 Schema/示例并只激活目录内工具；Agent 仍执行 allowedTools、统一 Instrument 与审批检查；`apps/api/src/runtime/tool-executor.ts` 归一化 `activateTools`。
 - 配置中心/UI：Agent 表单新增工具发现方式选择；配置列表显示当前方式；既有 Agent 默认 `all` 行为不变。
-- 测试：新增 `tests/agent-reference.test.ts` 4 项（元数据/定义/发现快照、目录 API 与非法清单、动态加载与 L1 审批保留、未加载/allowlist 外拒绝）；本地全量 18 文件 291 项（290 通过 / 1 跳过，含 Stage 4 交叉审查新增 3 项安全回归）。
+- 测试：新增 `tests/agent-reference.test.ts` 4 项（元数据/定义/发现快照、目录 API 与非法清单、动态加载与 L1 审批保留、未加载/allowlist 外拒绝）；本地全量 18 文件 296 项（295 通过 / 1 跳过，含 Stage 4 两轮交叉审查新增 3+5 项安全回归）。
 - 未包含（留待后续阶段，不越级实现）：AR1/AR2/AR5/AR6/AR7 的 Stage 6–9 实现、AR8/AR9 Stage 13 评估与差分体系、Stage 5 MCP 远程与资源读取。
 
 ## 7. 维护规则

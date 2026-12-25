@@ -441,10 +441,15 @@ export const pluginManifestSchema = z
 
 export type PluginManifest = z.infer<typeof pluginManifestSchema>;
 
+const unsafeObjectKeys = new Set(["__proto__", "constructor", "prototype"]);
+/** Accepts bare plugin ids (user/global plugins) and workspace-scoped project keys (`ws:<32 hex>`). */
+const pluginSettingsKeyPattern = /^(?:[a-z0-9][a-z0-9._-]{0,63}|ws:[a-f0-9]{32})$/;
+
 function normalizeBooleanRecord(raw: unknown): Record<string, boolean> {
   if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return {};
   const result: Record<string, boolean> = {};
   for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (unsafeObjectKeys.has(key)) continue;
     if (typeof key === "string" && key.length > 0 && typeof value === "boolean") {
       result[key] = value;
     }
@@ -470,7 +475,7 @@ function normalizePluginConfigs(raw: unknown): Record<string, Record<string, Plu
   if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return {};
   const result: Record<string, Record<string, PluginConfigValue>> = {};
   for (const [pluginId, rawValues] of Object.entries(raw as Record<string, unknown>)) {
-    if (!pluginIdPattern.test(pluginId)) continue;
+    if (!pluginSettingsKeyPattern.test(pluginId)) continue;
     if (rawValues === null || typeof rawValues !== "object" || Array.isArray(rawValues)) {
       continue;
     }
@@ -489,7 +494,7 @@ function normalizePluginStates(raw: unknown): Record<string, PluginStateRecord> 
   if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return {};
   const result: Record<string, PluginStateRecord> = {};
   for (const [pluginId, rawState] of Object.entries(raw as Record<string, unknown>)) {
-    if (!pluginIdPattern.test(pluginId)) continue;
+    if (!pluginSettingsKeyPattern.test(pluginId)) continue;
     if (rawState === null || typeof rawState !== "object" || Array.isArray(rawState)) continue;
     const state = rawState as Record<string, unknown>;
     const record: PluginStateRecord = {

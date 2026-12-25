@@ -1681,7 +1681,9 @@ function ExtensionSection({ workspaceId }: { workspaceId?: string }) {
                   <input
                     type="checkbox"
                     checked={plugin.enabled}
-                    disabled={plugin.status === "invalid" || busy === `plugin:${plugin.id}`}
+                    disabled={
+                      !workspaceId || plugin.status === "invalid" || busy === `plugin:${plugin.id}`
+                    }
                     onChange={(event) => void togglePlugin(plugin.id, event.target.checked)}
                   />
                   <span>启用</span>
