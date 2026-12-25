@@ -121,7 +121,7 @@
 
 **测试要求**：目录优先级、frontmatter、热更新、权限绕过、默认禁用与显式启用、风险底线、插件卸载副作用、MCP 超时/断连/隔离。
 
-### Stage 4 — Plugins 插件系统增强（PR 验收阶段，未合并）
+### Stage 4 — Plugins 插件系统增强（已合并验收，ACCEPTED）
 
 **目标**：在 Stage 3 受控声明式 Plugin 基础上增强插件系统能力，同时保持路线 B“不加载第三方代码模块”的安全边界。
 
@@ -136,7 +136,7 @@
 
 **计划交付对照**：更完整声明式 manifest、生命周期增强、插件管理增强已全部实现；Cordis L2/L3/插件市场/任意第三方插件即插即用按 ADR-0001 明确不包含。Agent Engineering 参考中其余需求（AR1/AR2/AR5/AR6/AR7/AR8/AR9 及 AR3/AR4 的 MCP 延伸）已纳入后续阶段计划，本阶段不越级实现。
 
-**状态与验收**：实现提交 `49ae049`（Stage 4 基础能力）与 `716ad0b`（Agent Engineering 参考增补，工具元数据/目录检索/可选动态发现）已推送至 PR #6；本地 `pnpm test` 18 文件 296 项（295 通过 / 1 跳过，含 `tests/plugin-stage4.test.ts` 18 项与 `tests/agent-reference.test.ts` 4 项）；`pnpm typecheck`、`pnpm format:check`、`pnpm build`、`pnpm --filter @response-harness/desktop bundle` 通过；Windows CI 与验收记录见 `docs/phase4/STAGE4_FINAL_REPORT.md`、`STAGE4_ACCEPTANCE_REPORT.md`。PR #6 未合并前不得标记为已验收；负责人验收并授权合并后才进入 Stage 5。
+**状态与验收**：实现提交 `49ae049`（Stage 4 基础能力）与 `716ad0b`（Agent Engineering 参考增补，工具元数据/目录检索/可选动态发现）已推送至 PR #6；本地 `pnpm test` 18 文件 296 项（295 通过 / 1 跳过，含 `tests/plugin-stage4.test.ts` 18 项与 `tests/agent-reference.test.ts` 4 项）；`pnpm typecheck`、`pnpm format:check`、`pnpm build`、`pnpm --filter @response-harness/desktop bundle` 通过；Windows CI 与验收记录见 `docs/phase4/STAGE4_FINAL_REPORT.md`、`STAGE4_ACCEPTANCE_REPORT.md`。PR #6 已由负责人验收并明确授权合并，于 2026-12-25T16:09:14Z 以普通 Merge Commit `e2b4d12ace73af1b69e4f151e4021e9ee4c4d25b` 合并至 `main`（合并前 PR Head `37ae7192453bc93438ff85250bc3399f1fd630b1`）；`main` Windows CI run `51812200743` **success**；负责人明确确认“确认 Stage 4 验收通过，开始 Stage 5”。Stage 4 状态为 **ACCEPTED**。
 
 **依赖**：Stage 3 已合并验收（`main@b5ff542`）；ADR-0001。
 
@@ -145,7 +145,7 @@
 **产品验收**：用户可安全管理多个声明式 Plugin 的发现、明确启用、升级/回滚/禁用/卸载与问题诊断，禁用/卸载后贡献立即消失。
 **测试要求**：权限绕过、非法 manifest、风险降级、冲突、回滚与审计完整性。
 
-### Stage 5 — MCP 集成系统增强（未开始）
+### Stage 5 — MCP 集成系统增强（ACCEPTANCE_READY，PR #7 验收阶段，未合并）
 
 **目标**：在 Stage 3 独立 stdio MCP 客户端基础上增强 MCP 接入能力；MCP 仍不是安全沙箱。
 
@@ -157,7 +157,9 @@
 - Agent Engineering 参考增补：AR3/AR4 延伸——MCP 工具元数据（命名空间/分类/示例）进入目录检索与可选动态发现，保持 allowlist/审批；AR7 协作边界——MCP 工具输出按不可信内容处理，与用户指令分离，禁止借 MCP 输出提权或改变审批策略。
 - 保持 MCP 工具风险至少 L2、审批边界与不信任服务器自报只读注释等安全约束。
 
-**依赖**：Stage 3 验收合并；远程网络出口与密钥隔离需与 Stage 9 协调。
+**依赖**：Stage 3 与 Stage 4 均已验收合并（Stage 4 PR #6 Merge `e2b4d12`）；远程网络出口与密钥隔离已与 Stage 9 预协调（见 `docs/adr/ADR-0002-mcp-remote-transport-network-policy.md`），完整 G55 全局网络出口策略仍归 Stage 9。
+
+**当前状态**：ACCEPTANCE_READY（本地实现与全量验证通过：19 文件 306 项测试，305 通过 / 1 跳过；实现提交 `1b32ba259022e219206c07098552182495364fbc` 的分支 Windows CI run `51818931116` **success**；独立分支 `feature/stage5-mcp-enhancements` 从 `main@e2b4d12` 创建，PR #7 目标 `main` 保持 OPEN、未合并）。MCP 仍不是安全沙箱；Stage 5 未获负责人验收合并前不得进入 Stage 6，Stage 6–13 保持未开始。
 
 **工程验收**：假 MCP/HTTP 服务器集成测试；认证/断连/重连/超时/取消/资源读取测试；审批与风险底线回归；Windows CI 全绿。
 

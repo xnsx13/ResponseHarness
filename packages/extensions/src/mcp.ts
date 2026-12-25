@@ -3,13 +3,18 @@ import { createHash } from "node:crypto";
 import {
   HarnessError,
   redactSecrets,
+  type McpPromptArgument,
+  type McpPromptDescriptor,
   type McpResourceDescriptor,
   type McpServerConfig,
   type McpServerStatus,
   type McpToolDescriptor,
+  type ToolExample,
   type ToolExecutionResult
 } from "@response-harness/core";
 import { sanitizedEnv } from "@response-harness/tools";
+import { McpHttpConnection, redactMcpSecrets } from "./mcp-http.js";
+import type { LookupAllFn } from "./mcp-network.js";
 
 const MCP_PROTOCOL_VERSION = "2024-11-05";
 const CONNECT_TIMEOUT_MS = 3_000;
@@ -20,6 +25,8 @@ const MAX_SCHEMA_CHARS = 50 * 1024;
 const MAX_RESULT_CHARS = 512 * 1024;
 const MAX_TOOLS = 200;
 const MAX_RESOURCES = 200;
+const MAX_PROMPTS = 200;
+const MAX_LIST_PAGES = 5;
 
 interface PendingRequest {
   resolve: (value: unknown) => void;
@@ -28,9 +35,31 @@ interface PendingRequest {
   cleanup: () => void;
 }
 
+export interface McpRequestOptions {
+  timeoutMs: number;
+  signal?: AbortSignal;
+}
+
+export interface McpConnectionLike {
+  isAlive(): boolean;
+  start(): Promise<McpInitializeResult>;
+  request(
+    method: string,
+    params: Record<string, unknown>,
+    options: McpRequestOptions
+  ): Promise<unknown>;
+  notify(method: string, params: Record<string, unknown>): void;
+  closeAndWait(reason?: HarnessError): Promise<void>;
+  close(reason?: HarnessError): void;
+  onClose?: (error: HarnessError) => void;
+}
+
 export interface McpConnectOptions {
   cwd: string;
   version: string;
+  resolveSecret?: (serverId: string) => Promise<string | null>;
+  authRevisions?: Record<string, number>;
+  lookupFn?: LookupAllFn;
 }
 
 export interface McpInitializeResult {
@@ -45,6 +74,12 @@ export interface McpServerState {
   serverInfo: { name: string; version: string } | null;
   tools: McpToolDescriptor[];
   resources: McpResourceDescriptor[];
+  prompts: McpPromptDescriptor[];
+  lastConnectedAt: number | null;
+  lastHealthCheckAt: number | null;
+  reconnectCount: number;
+  toolCallCount: number;
+  toolErrorCount: number;
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -129,13 +164,20 @@ function normalizeContent(
     }
   }
   if (text.length > maxChars) {
-    return { text: text.slice(0, maxChars), truncated: true };
+    const marker = `\n...[MCP result truncated: omitted middle content]...\n`;
+    const available = Math.max(0, maxChars - marker.length);
+    const headLen = Math.floor(available * 0.75);
+    const tailLen = Math.max(0, available - headLen);
+    return {
+      text: `${text.slice(0, headLen)}${marker}${tailLen > 0 ? text.slice(text.length - tailLen) : ""}`,
+      truncated: true
+    };
   }
   return { text, truncated: false };
 }
 
 /** One JSON-RPC over stdio connection to an MCP server. */
-export class McpConnection {
+export class McpConnection implements McpConnectionLike {
   private child: ChildProcessWithoutNullStreams | null = null;
   private buffer = "";
   private stderrTail = "";
@@ -483,51 +525,138 @@ export class McpConnection {
 interface ManagedServer {
   config: McpServerConfig;
   fingerprint: string;
-  connection: McpConnection | null;
+  connection: McpConnectionLike | null;
   status: McpServerStatus;
   error: string | null;
   serverInfo: { name: string; version: string } | null;
   tools: McpToolDescriptor[];
   resources: McpResourceDescriptor[];
+  prompts: McpPromptDescriptor[];
+  lastConnectedAt: number | null;
+  lastHealthCheckAt: number | null;
+  reconnectCount: number;
+  toolCallCount: number;
+  toolErrorCount: number;
 }
 
-function configFingerprint(config: McpServerConfig): string {
-  return JSON.stringify([config.command, config.args, config.timeoutMs]);
+function cloneConfig(config: McpServerConfig): McpServerConfig {
+  return {
+    ...config,
+    args: [...config.args],
+    ...(config.auth ? { auth: { ...config.auth } } : {}),
+    ...(config.network
+      ? {
+          network: {
+            ...config.network,
+            ...(config.network.allowedHosts
+              ? { allowedHosts: [...config.network.allowedHosts] }
+              : {})
+          }
+        }
+      : {})
+  };
 }
 
-function parseTools(serverId: string, raw: unknown): McpToolDescriptor[] {
+function configFingerprint(config: McpServerConfig, options: McpConnectOptions): string {
+  return JSON.stringify([
+    config.transport ?? "stdio",
+    config.command,
+    config.args,
+    config.url ?? "",
+    config.auth ?? { type: "none" },
+    config.network ?? null,
+    config.maxResultChars ?? MAX_RESULT_CHARS,
+    config.timeoutMs,
+    options.authRevisions?.[config.id] ?? 0
+  ]);
+}
+
+function isScalarExampleValue(value: unknown): value is string | number | boolean | string[] {
+  if (typeof value === "string") return value.length <= 100 && !/[\0-\x1f\x7f]/.test(value);
+  if (typeof value === "number") return Number.isFinite(value);
+  if (typeof value === "boolean") return true;
+  if (Array.isArray(value) && value.length <= 5) {
+    return value.every((item) => typeof item === "string" && item.length <= 100);
+  }
+  return false;
+}
+
+function deriveToolExamples(inputSchema: Record<string, unknown>): ToolExample[] {
+  const props = isPlainObject(inputSchema.properties) ? inputSchema.properties : null;
+  if (!props) return [];
+  const required = new Set(
+    Array.isArray(inputSchema.required)
+      ? inputSchema.required.filter((key): key is string => typeof key === "string")
+      : []
+  );
+  const keys = Object.keys(props)
+    .sort((a, b) => Number(required.has(b)) - Number(required.has(a)))
+    .slice(0, 8);
+  const args: Record<string, string | number | boolean | string[]> = {};
+  for (const key of keys) {
+    const prop = props[key];
+    if (!isPlainObject(prop)) continue;
+    const candidates: unknown[] = [];
+    if (prop.default !== undefined) candidates.push(prop.default);
+    if (Array.isArray(prop.examples) && prop.examples.length > 0) candidates.push(prop.examples[0]);
+    if (Array.isArray(prop.enum) && prop.enum.length > 0) candidates.push(prop.enum[0]);
+    for (const candidate of candidates) {
+      if (isScalarExampleValue(candidate)) {
+        args[key.slice(0, 64)] = candidate;
+        break;
+      }
+    }
+    if (Object.keys(args).length >= 4) break;
+  }
+  if (Object.keys(args).length === 0) return [];
+  if (JSON.stringify(args).length > 2000) return [];
+  return [{ description: "Example arguments derived from schema", arguments: args }];
+}
+
+export function parseTools(serverId: string, raw: unknown): McpToolDescriptor[] {
   if (!isPlainObject(raw) || !Array.isArray(raw.tools)) return [];
   const usedNames = new Set<string>();
   const descriptors: McpToolDescriptor[] = [];
-  for (const item of raw.tools.slice(0, MAX_TOOLS)) {
+  for (const item of raw.tools) {
+    if (descriptors.length >= MAX_TOOLS) break;
     if (!isPlainObject(item)) continue;
     const remoteName = typeof item.name === "string" ? item.name.trim() : "";
     if (remoteName === "" || remoteName.length > 200) continue;
     let inputSchema: Record<string, unknown> = { type: "object" };
-    if (isPlainObject(item.inputSchema)) {
+    if (item.inputSchema !== undefined) {
+      if (!isPlainObject(item.inputSchema)) continue;
+      let serialized: string;
       try {
-        if (JSON.stringify(item.inputSchema).length <= MAX_SCHEMA_CHARS) {
-          inputSchema = item.inputSchema;
-        }
+        serialized = JSON.stringify(item.inputSchema);
       } catch {
-        // Keep the permissive object schema when the schema is not serializable.
+        continue;
       }
+      // Never degrade oversized/invalid schemas into a permissive {} schema.
+      if (serialized.length > MAX_SCHEMA_CHARS) continue;
+      inputSchema =
+        item.inputSchema.type === "object"
+          ? item.inputSchema
+          : { ...item.inputSchema, type: "object" };
     }
+    const examples = deriveToolExamples(inputSchema);
     descriptors.push({
       name: exposedToolName(serverId, remoteName, usedNames),
       remoteName,
       description: boundedText(item.description, 1000, `MCP tool "${remoteName}"`),
       riskLevel: "L2",
-      inputSchema
+      inputSchema,
+      category: "mcp",
+      ...(examples.length > 0 ? { examples } : {})
     });
   }
   return descriptors;
 }
 
-function parseResources(raw: unknown): McpResourceDescriptor[] {
+export function parseResources(raw: unknown): McpResourceDescriptor[] {
   if (!isPlainObject(raw) || !Array.isArray(raw.resources)) return [];
   const resources: McpResourceDescriptor[] = [];
-  for (const item of raw.resources.slice(0, MAX_RESOURCES)) {
+  for (const item of raw.resources) {
+    if (resources.length >= MAX_RESOURCES) break;
     if (!isPlainObject(item)) continue;
     const uri = typeof item.uri === "string" ? item.uri.trim() : "";
     if (uri === "" || uri.length > 2000) continue;
@@ -541,12 +670,172 @@ function parseResources(raw: unknown): McpResourceDescriptor[] {
   return resources;
 }
 
+export function parsePrompts(raw: unknown): McpPromptDescriptor[] {
+  if (!isPlainObject(raw) || !Array.isArray(raw.prompts)) return [];
+  const prompts: McpPromptDescriptor[] = [];
+  const seen = new Set<string>();
+  for (const item of raw.prompts) {
+    if (prompts.length >= MAX_PROMPTS) break;
+    if (!isPlainObject(item)) continue;
+    const name = typeof item.name === "string" ? item.name.trim() : "";
+    if (name === "" || name.length > 200 || seen.has(name)) continue;
+    seen.add(name);
+    const args: McpPromptArgument[] = [];
+    if (Array.isArray(item.arguments)) {
+      const seenArgs = new Set<string>();
+      for (const arg of item.arguments.slice(0, 32)) {
+        if (!isPlainObject(arg)) continue;
+        const argName = typeof arg.name === "string" ? arg.name.trim().slice(0, 100) : "";
+        if (argName === "" || seenArgs.has(argName)) continue;
+        seenArgs.add(argName);
+        args.push({
+          name: argName,
+          description: typeof arg.description === "string" ? arg.description.slice(0, 300) : null,
+          required: arg.required === true
+        });
+      }
+    }
+    prompts.push({
+      name,
+      description: typeof item.description === "string" ? item.description.slice(0, 500) : null,
+      arguments: args
+    });
+  }
+  return prompts;
+}
+
+function matchesJsonType(value: unknown, type: string): boolean {
+  switch (type) {
+    case "string":
+      return typeof value === "string";
+    case "number":
+      return typeof value === "number" && Number.isFinite(value);
+    case "integer":
+      return typeof value === "number" && Number.isInteger(value);
+    case "boolean":
+      return typeof value === "boolean";
+    case "array":
+      return Array.isArray(value);
+    case "object":
+      return isPlainObject(value);
+    case "null":
+      return value === null;
+    default:
+      return true;
+  }
+}
+
+/** Local JSON Schema subset validation (required, primitive types, enum, additionalProperties). */
+export function validateMcpToolArguments(schema: Record<string, unknown>, input: unknown): void {
+  if (!isPlainObject(input)) {
+    throw new HarnessError("tool_invalid_input", "MCP tool arguments must be a JSON object.");
+  }
+  if (Array.isArray(schema.required)) {
+    for (const key of schema.required) {
+      if (typeof key !== "string") continue;
+      if (!Object.prototype.hasOwnProperty.call(input, key) || input[key] === undefined) {
+        throw new HarnessError(
+          "tool_invalid_input",
+          `MCP tool missing required argument "${key}".`
+        );
+      }
+    }
+  }
+  const properties = isPlainObject(schema.properties) ? schema.properties : {};
+  if (schema.additionalProperties === false) {
+    for (const key of Object.keys(input)) {
+      if (!Object.prototype.hasOwnProperty.call(properties, key)) {
+        throw new HarnessError(
+          "tool_invalid_input",
+          `MCP tool argument "${key}" is not allowed by additionalProperties=false.`
+        );
+      }
+    }
+  }
+  for (const [key, value] of Object.entries(input)) {
+    if (value === undefined) continue;
+    const propSchema = properties[key];
+    if (!isPlainObject(propSchema)) continue;
+    const types: string[] = [];
+    if (typeof propSchema.type === "string") types.push(propSchema.type);
+    else if (Array.isArray(propSchema.type)) {
+      for (const t of propSchema.type) if (typeof t === "string") types.push(t);
+    }
+    if (types.length > 0 && !types.some((t) => matchesJsonType(value, t))) {
+      throw new HarnessError(
+        "tool_invalid_input",
+        `MCP tool argument "${key}" must be of type ${types.join(" | ")}.`
+      );
+    }
+    if (Array.isArray(propSchema.enum) && propSchema.enum.length <= 200) {
+      const serialized = JSON.stringify(value);
+      const matched = propSchema.enum.some((candidate) => JSON.stringify(candidate) === serialized);
+      if (!matched) {
+        throw new HarnessError(
+          "tool_invalid_input",
+          `MCP tool argument "${key}" is not one of the allowed enum values.`
+        );
+      }
+    }
+  }
+}
+
+function assertMcpServerUsable(
+  state: ManagedServer | undefined,
+  serverId: string
+): ManagedServer & { connection: McpConnectionLike } {
+  if (!state || !state.config.enabled) {
+    throw new HarnessError("tool_denied", `MCP server "${serverId}" is disabled.`);
+  }
+  if (state.status !== "connected" || !state.connection || !state.connection.isAlive()) {
+    throw new HarnessError(
+      "tool_failed",
+      `MCP server "${serverId}" is not connected${state.error ? `: ${state.error}` : "."}`
+    );
+  }
+  return state as ManagedServer & { connection: McpConnectionLike };
+}
+
+function assertMcpServerEntry(state: ManagedServer | undefined, serverId: string): ManagedServer {
+  if (!state) {
+    throw new HarnessError("tool_unknown", `MCP server "${serverId}" was not found.`);
+  }
+  if (!state.config.enabled) {
+    throw new HarnessError("tool_denied", `MCP server "${serverId}" is disabled.`);
+  }
+  return state;
+}
+
+async function listAllPages(
+  connection: McpConnectionLike,
+  method: string,
+  key: string
+): Promise<Record<string, unknown>> {
+  const items: unknown[] = [];
+  let cursor: string | undefined;
+  for (let page = 0; page < MAX_LIST_PAGES; page += 1) {
+    const raw = await connection.request(method, cursor ? { cursor } : {}, {
+      timeoutMs: DISCOVERY_TIMEOUT_MS
+    });
+    if (!isPlainObject(raw)) return { [key]: items };
+    if (Array.isArray(raw[key])) items.push(...(raw[key] as unknown[]).slice(0, 500));
+    const next = typeof raw.nextCursor === "string" ? raw.nextCursor : "";
+    if (next === "" || next === cursor || next.length > 500) break;
+    cursor = next;
+  }
+  return { [key]: items };
+}
+
 /** Owns MCP server lifecycles, discovery caches, timeouts and reconnects. */
 export class McpClientManager {
   private readonly servers = new Map<string, ManagedServer>();
   private syncChain: Promise<void> = Promise.resolve();
+  private lastOptions: McpConnectOptions | null = null;
+  private readonly reconnectInFlight = new Map<string, Promise<void>>();
+  private readonly healthInFlight = new Map<string, Promise<void>>();
 
   sync(configs: McpServerConfig[], options: McpConnectOptions): Promise<void> {
+    this.lastOptions = options;
     const run = this.syncChain.then(
       () => this.doSync(configs, options),
       () => this.doSync(configs, options)
@@ -562,12 +851,32 @@ export class McpClientManager {
     const state = this.servers.get(id);
     if (!state) return null;
     return {
-      config: { ...state.config, args: [...state.config.args] },
+      config: cloneConfig(state.config),
       status: state.status,
       error: state.error,
       serverInfo: state.serverInfo ? { ...state.serverInfo } : null,
-      tools: state.tools.map((tool) => ({ ...tool })),
-      resources: state.resources.map((resource) => ({ ...resource }))
+      tools: state.tools.map((tool) => ({
+        ...tool,
+        inputSchema: { ...tool.inputSchema },
+        ...(tool.examples
+          ? {
+              examples: tool.examples.map((ex) => ({
+                ...(ex.description ? { description: ex.description } : {}),
+                arguments: { ...ex.arguments }
+              }))
+            }
+          : {})
+      })),
+      resources: state.resources.map((resource) => ({ ...resource })),
+      prompts: state.prompts.map((prompt) => ({
+        ...prompt,
+        arguments: prompt.arguments.map((arg) => ({ ...arg }))
+      })),
+      lastConnectedAt: state.lastConnectedAt,
+      lastHealthCheckAt: state.lastHealthCheckAt,
+      reconnectCount: state.reconnectCount,
+      toolCallCount: state.toolCallCount,
+      toolErrorCount: state.toolErrorCount
     };
   }
 
@@ -592,16 +901,7 @@ export class McpClientManager {
     args: unknown,
     options: { signal?: AbortSignal; timeoutMs?: number } = {}
   ): Promise<ToolExecutionResult> {
-    const state = this.servers.get(serverId);
-    if (!state || !state.config.enabled) {
-      throw new HarnessError("tool_denied", `MCP server "${serverId}" is disabled.`);
-    }
-    if (state.status !== "connected" || !state.connection || !state.connection.isAlive()) {
-      throw new HarnessError(
-        "tool_failed",
-        `MCP server "${serverId}" is not connected${state.error ? `: ${state.error}` : "."}`
-      );
-    }
+    const state = assertMcpServerUsable(this.servers.get(serverId), serverId);
     const descriptor = state.tools.find((tool) => tool.name === toolName);
     if (!descriptor) {
       throw new HarnessError("tool_unknown", `MCP tool "${toolName}" is not available.`);
@@ -609,50 +909,306 @@ export class McpClientManager {
     if (!isPlainObject(args)) {
       throw new HarnessError("tool_invalid_input", "MCP tool arguments must be a JSON object.");
     }
-    const raw = await state.connection.request(
-      "tools/call",
-      { name: descriptor.remoteName, arguments: args },
-      {
-        timeoutMs: options.timeoutMs ?? state.config.timeoutMs,
-        ...(options.signal === undefined ? {} : { signal: options.signal })
+    validateMcpToolArguments(descriptor.inputSchema, args);
+    const maxChars = state.config.maxResultChars ?? MAX_RESULT_CHARS;
+    state.toolCallCount += 1;
+    let countedError = false;
+    try {
+      const raw = await state.connection.request(
+        "tools/call",
+        { name: descriptor.remoteName, arguments: args },
+        {
+          timeoutMs: options.timeoutMs ?? state.config.timeoutMs,
+          ...(options.signal === undefined ? {} : { signal: options.signal })
+        }
+      );
+      if (!isPlainObject(raw)) {
+        countedError = true;
+        state.toolErrorCount += 1;
+        throw new HarnessError(
+          "tool_failed",
+          `MCP server "${serverId}" returned an invalid tool result.`
+        );
       }
-    );
-    if (!isPlainObject(raw)) {
+      const normalized = normalizeContent(raw.content, maxChars);
+      let output = normalized.text;
+      let truncated = normalized.truncated;
+      if (output === "" && raw.structuredContent !== undefined) {
+        const structured = normalizeContent(raw.structuredContent, maxChars);
+        output = structured.text;
+        truncated = truncated || structured.truncated;
+      }
+      const serverSecret = await this.serverSecret(serverId);
+      output = redactMcpSecrets(output, [serverSecret]);
+      if (output === "") output = "(empty MCP tool result)";
+      if (raw.isError === true) {
+        countedError = true;
+        state.toolErrorCount += 1;
+        return {
+          ok: false,
+          output,
+          ...(truncated ? { truncated: true } : {}),
+          error: {
+            code: "tool_failed",
+            message: redactMcpSecrets(output.slice(0, 500), [serverSecret])
+          }
+        };
+      }
+      return { ok: true, output, ...(truncated ? { truncated: true } : {}) };
+    } catch (error) {
+      if (!countedError) state.toolErrorCount += 1;
+      throw await this.redactThrown(serverId, error);
+    }
+  }
+
+  private async serverSecret(serverId: string): Promise<string | null> {
+    if (!this.lastOptions?.resolveSecret) return null;
+    return this.lastOptions.resolveSecret(serverId).catch(() => null);
+  }
+
+  private async redactThrown(serverId: string, error: unknown): Promise<unknown> {
+    if (!(error instanceof Error)) return error;
+    const secret = await this.serverSecret(serverId);
+    error.message = redactMcpSecrets(error.message, [secret]);
+    return error;
+  }
+
+  async readResource(
+    serverId: string,
+    uri: string,
+    options: { offset?: number; maxChars?: number; signal?: AbortSignal; timeoutMs?: number } = {}
+  ): Promise<ToolExecutionResult> {
+    const state = assertMcpServerUsable(this.servers.get(serverId), serverId);
+    if (typeof uri !== "string" || uri.trim() === "" || uri.length > 2000) {
+      throw new HarnessError("tool_invalid_input", "MCP resource uri must be a non-empty string.");
+    }
+    if (!state.resources.some((resource) => resource.uri === uri)) {
       throw new HarnessError(
-        "tool_failed",
-        `MCP server "${serverId}" returned an invalid tool result.`
+        "tool_denied",
+        `MCP resource "${uri.slice(0, 120)}" is not in the server's advertised resource allowlist.`
       );
     }
-    const normalized = normalizeContent(raw.content);
-    let output = normalized.text;
-    let truncated = normalized.truncated;
-    if (output === "" && raw.structuredContent !== undefined) {
-      const structured = normalizeContent(raw.structuredContent);
-      output = structured.text;
-      truncated = truncated || structured.truncated;
-    }
-    if (output === "") output = "(empty MCP tool result)";
-    if (raw.isError === true) {
-      return {
-        ok: false,
-        output,
-        ...(truncated ? { truncated: true } : {}),
-        error: {
-          code: "tool_failed",
-          message: redactSecrets(output.slice(0, 500))
+    const offsetRaw = options.offset ?? 0;
+    const offset = Number.isFinite(offsetRaw)
+      ? Math.max(0, Math.min(10_000_000, Math.floor(offsetRaw)))
+      : 0;
+    const defaultWindow = Math.min(state.config.maxResultChars ?? MAX_RESULT_CHARS, 65_536);
+    const windowRaw = options.maxChars ?? defaultWindow;
+    const windowChars = Number.isFinite(windowRaw)
+      ? Math.max(256, Math.min(262_144, Math.floor(windowRaw)))
+      : defaultWindow;
+    state.toolCallCount += 1;
+    try {
+      const raw = await state.connection.request(
+        "resources/read",
+        { uri },
+        {
+          timeoutMs: options.timeoutMs ?? state.config.timeoutMs,
+          ...(options.signal === undefined ? {} : { signal: options.signal })
         }
+      );
+      const parts: string[] = [];
+      if (isPlainObject(raw) && Array.isArray(raw.contents)) {
+        for (const item of raw.contents.slice(0, 50)) {
+          if (!isPlainObject(item)) continue;
+          if (typeof item.text === "string") parts.push(item.text);
+          else if (typeof item.blob === "string") {
+            parts.push(
+              `[binary resource omitted: ${boundedText(item.mimeType, 100, "application/octet-stream")}]`
+            );
+          }
+        }
+      }
+      const serverSecret = await this.serverSecret(serverId);
+      const full = redactMcpSecrets(parts.join("\n"), [serverSecret]);
+      const slice = full.slice(offset, offset + windowChars);
+      const nextOffset = offset + slice.length < full.length ? offset + slice.length : null;
+      const payload = {
+        uri,
+        offset,
+        totalChars: full.length,
+        nextOffset,
+        content: slice
       };
+      return {
+        ok: true,
+        output: JSON.stringify(payload),
+        ...(nextOffset !== null ? { truncated: true } : {})
+      };
+    } catch (error) {
+      state.toolErrorCount += 1;
+      throw await this.redactThrown(serverId, error);
     }
-    return { ok: true, output, ...(truncated ? { truncated: true } : {}) };
+  }
+
+  async getPrompt(
+    serverId: string,
+    name: string,
+    args: Record<string, string> = {},
+    options: { signal?: AbortSignal; timeoutMs?: number } = {}
+  ): Promise<ToolExecutionResult> {
+    const state = assertMcpServerUsable(this.servers.get(serverId), serverId);
+    const prompt = state.prompts.find((item) => item.name === name);
+    if (!prompt) {
+      throw new HarnessError(
+        "tool_unknown",
+        `MCP prompt "${name}" is not advertised by server "${serverId}".`
+      );
+    }
+    if (!isPlainObject(args)) {
+      throw new HarnessError("tool_invalid_input", "MCP prompt arguments must be a string map.");
+    }
+    const allowedNames = new Set(prompt.arguments.map((arg) => arg.name));
+    const stringMap: Record<string, string> = {};
+    for (const [key, value] of Object.entries(args)) {
+      if (!allowedNames.has(key)) {
+        throw new HarnessError(
+          "tool_invalid_input",
+          `MCP prompt "${name}" does not declare argument "${key}".`
+        );
+      }
+      if (typeof value !== "string" || value.length > 16_384) {
+        throw new HarnessError(
+          "tool_invalid_input",
+          `MCP prompt argument "${key}" must be a string of at most 16384 characters.`
+        );
+      }
+      stringMap[key] = value;
+    }
+    for (const arg of prompt.arguments) {
+      const value = stringMap[arg.name];
+      if (arg.required && (value === undefined || value.trim() === "")) {
+        throw new HarnessError(
+          "tool_invalid_input",
+          `MCP prompt "${name}" requires argument "${arg.name}".`
+        );
+      }
+    }
+    const maxChars = state.config.maxResultChars ?? MAX_RESULT_CHARS;
+    state.toolCallCount += 1;
+    try {
+      const raw = await state.connection.request(
+        "prompts/get",
+        { name, arguments: stringMap },
+        {
+          timeoutMs: options.timeoutMs ?? state.config.timeoutMs,
+          ...(options.signal === undefined ? {} : { signal: options.signal })
+        }
+      );
+      const blocks: string[] = [];
+      if (isPlainObject(raw) && Array.isArray(raw.messages)) {
+        for (const msg of raw.messages.slice(0, 100)) {
+          if (!isPlainObject(msg)) continue;
+          const role = boundedText(msg.role, 20, "user");
+          const body = normalizeContent(msg.content, maxChars).text;
+          if (body !== "") blocks.push(`[${role}] ${body}`);
+        }
+      }
+      const serverSecret = await this.serverSecret(serverId);
+      const joined = redactMcpSecrets(blocks.join("\n\n") || "(empty MCP prompt)", [serverSecret]);
+      const final = normalizeContent(joined, maxChars);
+      // Prompt output is data only: never emit activateTools or privilege changes.
+      return {
+        ok: true,
+        output: final.text,
+        ...(final.truncated ? { truncated: true } : {})
+      };
+    } catch (error) {
+      state.toolErrorCount += 1;
+      throw await this.redactThrown(serverId, error);
+    }
+  }
+
+  reconnect(id: string, options?: McpConnectOptions): Promise<void> {
+    const existing = this.reconnectInFlight.get(id);
+    if (existing) return existing;
+    const run = this.syncChain
+      .catch(() => undefined)
+      .then(async () => {
+        const opts = options ?? this.lastOptions ?? { cwd: process.cwd(), version: "unknown" };
+        this.lastOptions = opts;
+        const state = this.servers.get(id);
+        if (!state) {
+          throw new HarnessError("tool_unknown", `MCP server "${id}" was not found.`);
+        }
+        if (!state.config.enabled) {
+          throw new HarnessError("tool_denied", `MCP server "${id}" is disabled.`);
+        }
+        await state.connection?.closeAndWait();
+        state.connection = null;
+        state.status = "stopped";
+        state.tools = [];
+        state.resources = [];
+        state.prompts = [];
+        state.reconnectCount += 1;
+        await this.connect(state, opts);
+      })
+      .finally(() => {
+        if (this.reconnectInFlight.get(id) === run) this.reconnectInFlight.delete(id);
+      });
+    this.reconnectInFlight.set(id, run);
+    return run;
+  }
+
+  checkHealth(id: string, options?: McpConnectOptions): Promise<void> {
+    const existing = this.healthInFlight.get(id);
+    if (existing) return existing;
+    const run = this.syncChain
+      .catch(() => undefined)
+      .then(async () => {
+        const opts = options ?? this.lastOptions ?? { cwd: process.cwd(), version: "unknown" };
+        this.lastOptions = opts;
+        const state = this.servers.get(id);
+        if (!state) {
+          throw new HarnessError("tool_unknown", `MCP server "${id}" was not found.`);
+        }
+        state.lastHealthCheckAt = Date.now();
+        if (!state.config.enabled) return;
+        let healthy = state.status === "connected" && state.connection?.isAlive() === true;
+        if (healthy && state.connection) {
+          try {
+            await state.connection.request("ping", {}, { timeoutMs: 3_000 });
+          } catch {
+            try {
+              await state.connection.request("tools/list", {}, { timeoutMs: 3_000 });
+            } catch {
+              healthy = false;
+            }
+          }
+        }
+        if (!healthy) {
+          await state.connection?.closeAndWait();
+          state.connection = null;
+          state.status = "stopped";
+          state.tools = [];
+          state.resources = [];
+          state.prompts = [];
+          state.reconnectCount += 1;
+          await this.connect(state, opts);
+        }
+      })
+      .finally(() => {
+        if (this.healthInFlight.get(id) === run) this.healthInFlight.delete(id);
+      });
+    this.healthInFlight.set(id, run);
+    return run;
   }
 
   async closeAll(): Promise<void> {
     await this.syncChain.catch(() => undefined);
+    await Promise.allSettled([...this.reconnectInFlight.values()]);
+    await Promise.allSettled([...this.healthInFlight.values()]);
     for (const state of this.servers.values()) {
       await state.connection?.closeAndWait();
       state.connection = null;
+      state.status = "stopped";
+      state.tools = [];
+      state.resources = [];
+      state.prompts = [];
     }
     this.servers.clear();
+    this.reconnectInFlight.clear();
+    this.healthInFlight.clear();
   }
 
   private async doSync(configs: McpServerConfig[], options: McpConnectOptions): Promise<void> {
@@ -667,13 +1223,14 @@ export class McpClientManager {
       if (!next.enabled) {
         await state.connection?.closeAndWait();
         state.connection = null;
-        state.config = { ...next, args: [...next.args] };
-        state.fingerprint = configFingerprint(next);
+        state.config = cloneConfig(next);
+        state.fingerprint = configFingerprint(next, options);
         state.status = "disabled";
         state.error = null;
         state.serverInfo = null;
         state.tools = [];
         state.resources = [];
+        state.prompts = [];
       }
     }
 
@@ -683,40 +1240,52 @@ export class McpClientManager {
       if (!config.enabled) {
         if (!existing) {
           this.servers.set(config.id, {
-            config: { ...config, args: [...config.args] },
-            fingerprint: configFingerprint(config),
+            config: cloneConfig(config),
+            fingerprint: configFingerprint(config, options),
             connection: null,
             status: "disabled",
             error: null,
             serverInfo: null,
             tools: [],
-            resources: []
+            resources: [],
+            prompts: [],
+            lastConnectedAt: null,
+            lastHealthCheckAt: null,
+            reconnectCount: 0,
+            toolCallCount: 0,
+            toolErrorCount: 0
           });
         }
         continue;
       }
-      const fingerprint = configFingerprint(config);
+      const fingerprint = configFingerprint(config, options);
       if (
         existing &&
         existing.fingerprint === fingerprint &&
         existing.status === "connected" &&
         existing.connection?.isAlive()
       ) {
-        existing.config = { ...config, args: [...config.args] };
+        existing.config = cloneConfig(config);
         continue;
       }
       if (existing) await existing.connection?.closeAndWait();
       const state: ManagedServer = existing ?? {
-        config: { ...config, args: [...config.args] },
+        config: cloneConfig(config),
         fingerprint,
         connection: null,
         status: "stopped",
         error: null,
         serverInfo: null,
         tools: [],
-        resources: []
+        resources: [],
+        prompts: [],
+        lastConnectedAt: null,
+        lastHealthCheckAt: null,
+        reconnectCount: 0,
+        toolCallCount: 0,
+        toolErrorCount: 0
       };
-      state.config = { ...config, args: [...config.args] };
+      state.config = cloneConfig(config);
       state.fingerprint = fingerprint;
       state.connection = null;
       state.status = "stopped";
@@ -724,6 +1293,7 @@ export class McpClientManager {
       state.serverInfo = null;
       state.tools = [];
       state.resources = [];
+      state.prompts = [];
       this.servers.set(config.id, state);
       toConnect.push(state);
     }
@@ -733,7 +1303,14 @@ export class McpClientManager {
 
   private async connect(state: ManagedServer, options: McpConnectOptions): Promise<void> {
     const id = state.config.id;
-    const connection = new McpConnection(state.config, options);
+    const transport = state.config.transport ?? "stdio";
+    const connection: McpConnectionLike =
+      transport === "stdio"
+        ? new McpConnection(state.config, options)
+        : new McpHttpConnection(state.config, {
+            ...options,
+            transportKind: transport
+          });
     state.connection = connection;
     connection.onClose = (error) => {
       const current = this.servers.get(id);
@@ -744,47 +1321,63 @@ export class McpClientManager {
       current.serverInfo = null;
       current.tools = [];
       current.resources = [];
+      current.prompts = [];
     };
     try {
       const init = await connection.start();
-      const toolsRaw = await connection.request(
-        "tools/list",
-        {},
-        { timeoutMs: DISCOVERY_TIMEOUT_MS }
-      );
+      const toolsRaw = await listAllPages(connection, "tools/list", "tools");
       let resourcesRaw: unknown = { resources: [] };
       if (init.capabilities.resources) {
         try {
-          resourcesRaw = await connection.request(
-            "resources/list",
-            {},
-            { timeoutMs: DISCOVERY_TIMEOUT_MS }
-          );
+          resourcesRaw = await listAllPages(connection, "resources/list", "resources");
         } catch {
           resourcesRaw = { resources: [] };
         }
       }
+      let promptsRaw: unknown = { prompts: [] };
+      if (init.capabilities.prompts) {
+        try {
+          promptsRaw = await listAllPages(connection, "prompts/list", "prompts");
+        } catch {
+          promptsRaw = { prompts: [] };
+        }
+      }
       const current = this.servers.get(id);
-      if (!current || current.connection !== connection) {
+      if (!current || current.connection !== connection || !current.config.enabled) {
         await connection.closeAndWait();
         return;
       }
       state.serverInfo = init.serverInfo;
       state.tools = parseTools(id, toolsRaw);
       state.resources = parseResources(resourcesRaw);
+      state.prompts = parsePrompts(promptsRaw);
       state.status = "connected";
       state.error = null;
+      state.lastConnectedAt = Date.now();
     } catch (error) {
       await connection.closeAndWait();
       const current = this.servers.get(id);
-      if (current && current.connection === connection) {
-        current.connection = null;
-      }
-      state.status = "error";
-      state.error = redactSecrets(errorMessage(error));
-      state.serverInfo = null;
-      state.tools = [];
-      state.resources = [];
+      if (!current || current.connection !== connection) return;
+      const secret = options.resolveSecret
+        ? await options.resolveSecret(id).catch(() => null)
+        : null;
+      current.connection = null;
+      current.status = "error";
+      current.error = redactMcpSecrets(errorMessage(error), [secret]);
+      current.serverInfo = null;
+      current.tools = [];
+      current.resources = [];
+      current.prompts = [];
     }
   }
+}
+
+export function mcpResourceReadToolName(serverId: string): string {
+  const base = `mcp__${serverId}__resource_read`;
+  return base.length <= 64 ? base : `${base.slice(0, 55)}_${hashSuffix(serverId, 6)}_r`;
+}
+
+export function mcpPromptGetToolName(serverId: string): string {
+  const base = `mcp__${serverId}__prompt_get`;
+  return base.length <= 64 ? base : `${base.slice(0, 55)}_${hashSuffix(serverId, 6)}_p`;
 }

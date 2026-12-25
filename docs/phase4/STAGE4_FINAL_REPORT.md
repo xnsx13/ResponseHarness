@@ -154,3 +154,11 @@
 - 文档提交后的 PR 最新 Head SHA 与最新 Windows CI run：以 PR #6 最新记录为准（文档同步后重新触发 `Windows build`）。
 - 合并规则：PR 保持 OPEN；必须等待负责人逐 PR 明确授权；不得自动合并、force push、重写历史或创建 Tag/Release。
 - 后续：Stage 4 通过验收并合并、`main` CI 成功后，按既定总路线准备 Stage 5（MCP 集成系统增强，并入 Agent Engineering 参考 AR3/AR4 MCP 延伸与 AR7 输出边界），不得提前越级开发。
+
+## 8. 合并与验收补记（2026-12-26）
+
+- 合并前 PR #6 最终 Head：`37ae7192453bc93438ff85250bc3399f1fd630b1`。
+- 负责人明确授权合并后，PR #6 于 2026-12-25T16:09:14Z 以普通 Merge Commit `e2b4d12ace73af1b69e4f151e4021e9ee4c4d25b`（Merge pull request #6）合并至 `main`；父提交为 `b5ff542` 与 `37ae719`；未使用 Squash/Rebase、未 force push、未创建 Tag/Release。
+- `main` 合并后 Windows build CI run `51812200743`：**success**。
+- 负责人随后明确确认：“确认 Stage 4 验收通过，开始 Stage 5”。Stage 4 正式状态为 **ACCEPTED**。
+- Stage 5 已在独立分支 `feature/stage5-mcp-enhancements`（从 `main@e2b4d12` 创建）开展，见 `docs/phase5/`。
