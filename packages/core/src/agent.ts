@@ -66,6 +66,11 @@ export interface AgentOptions {
   systemPrompt?: string;
   /** When set, tool calls outside this list are denied. */
   allowedTools?: readonly string[];
+  /**
+   * When set, only these tool definitions are sent to the model initially.
+   * Tools can be added later via a successful tool result's activateTools list.
+   */
+  initialToolNames?: readonly string[];
   now?: () => number;
 }
 
@@ -192,6 +197,7 @@ export class Agent {
   private readonly limits: AgentBudget;
   private readonly systemPrompt: string;
   private readonly allowedTools: Set<string> | null;
+  private readonly initialToolNames: Set<string> | null;
   private readonly now: () => number;
 
   constructor(options: AgentOptions) {
@@ -200,6 +206,7 @@ export class Agent {
     this.limits = resolveBudget(options.budget);
     this.systemPrompt = options.systemPrompt ?? DEFAULT_SYSTEM_PROMPT;
     this.allowedTools = options.allowedTools ? new Set(options.allowedTools) : null;
+    this.initialToolNames = options.initialToolNames ? new Set(options.initialToolNames) : null;
     this.now = options.now ?? (() => Date.now());
   }
 
@@ -318,7 +325,7 @@ export class Agent {
       }
     };
 
-    const definitions = this.tools.definitions();
+    const activeToolNames = new Set(this.initialToolNames ?? this.tools.names());
 
     const runModelStep = async (): Promise<ModelStep> => {
       const messageId = randomUUID();
@@ -326,6 +333,7 @@ export class Agent {
       const calls: ModelToolCall[] = [];
       let stepFinish: FinishReason = null;
       let stepUsage: TokenUsage | undefined;
+      const definitions = this.tools.definitions(activeToolNames);
 
       if (this.provider.stream) {
         const iterator = this.provider
@@ -466,7 +474,8 @@ export class Agent {
             approve: options.approve,
             onAutoApprove: options.onAutoApprove,
             records,
-            changes
+            changes,
+            activeToolNames
           });
         } catch (error) {
           const abortedAfter = abortedStatus();
@@ -503,6 +512,7 @@ export class Agent {
       onAutoApprove?: (toolName: string) => void;
       records: ToolCallRecord[];
       changes: Map<string, FileChange>;
+      activeToolNames: Set<string>;
     }
   ): Promise<ToolCallOutcome> {
     const startedAt = this.now();
@@ -545,10 +555,17 @@ export class Agent {
     };
 
     if (!tool) {
-      const available = this.tools.names().join(", ") || "none";
+      const available = [...run.activeToolNames].join(", ") || "none";
       return finish("error", {
         code: "tool_unknown",
         message: `Unknown tool "${name}". Available tools: ${available}.`
+      });
+    }
+
+    if (!run.activeToolNames.has(name)) {
+      return finish("denied", {
+        code: "tool_denied",
+        message: `Tool "${name}" is not loaded for this task. Use tool_search and tool_load first.`
       });
     }
 
@@ -684,6 +701,11 @@ export class Agent {
       ? undefined
       : (result.error ?? { code: "tool_failed", message: "The tool reported a failure." });
     const recordTruncated = truncated || result.truncated === true;
+    if (result.ok && result.activateTools) {
+      for (const toolName of result.activateTools) {
+        if (this.tools.has(toolName)) run.activeToolNames.add(toolName);
+      }
+    }
 
     record.truncated = recordTruncated;
     if (result.changes && result.changes.length > 0) {

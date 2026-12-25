@@ -2,7 +2,7 @@ import { z } from "zod";
 import { DEFAULT_SYSTEM_PROMPT } from "./agent.js";
 import type { ModelConfigInfo } from "./contracts.js";
 import type { ToolOrigin } from "./extensions.js";
-import type { RiskLevel } from "./types.js";
+import type { RiskLevel, ToolExample } from "./types.js";
 
 /**
  * Stage 1 configuration domain. These types are shared by the API, the web
@@ -36,6 +36,8 @@ export interface PromptConfig {
   updatedAt: number;
 }
 
+export type ToolDiscoveryMode = "all" | "dynamic";
+
 export interface AgentConfig {
   id: string;
   name: string;
@@ -45,6 +47,11 @@ export interface AgentConfig {
   /** Null means every enabled tool is available. */
   allowedTools: string[] | null;
   capabilities: string[];
+  /**
+   * "all" exposes every configured/allowed tool definition to the model.
+   * "dynamic" exposes only tool_search/tool_load and activates tools on demand.
+   */
+  toolDiscovery?: ToolDiscoveryMode;
   enabled: boolean;
   isDefault: boolean;
   createdAt: number;
@@ -107,6 +114,9 @@ export interface ToolConfigView {
   parameters: Record<string, unknown>;
   source: "builtin" | "configured";
   origin: ToolOrigin;
+  namespace?: string;
+  category?: string;
+  examples?: ToolExample[];
   updatedAt?: number;
 }
 
@@ -230,6 +240,7 @@ export const agentConfigInputSchema = z
     promptId: z.string().min(1).max(200).nullable().optional(),
     allowedTools: z.array(z.string().min(1).max(100)).max(100).nullable().optional(),
     capabilities: z.array(z.string().min(1).max(100)).max(50).optional(),
+    toolDiscovery: z.enum(["all", "dynamic"]).optional(),
     enabled: z.boolean().optional(),
     isDefault: z.boolean().optional()
   })

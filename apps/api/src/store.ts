@@ -13,6 +13,8 @@ import type {
   TaskInfo,
   ExtensionSettings,
   McpServerConfig,
+  PluginConfigValue,
+  PluginStateRecord,
   ToolConfigRecord,
   ToolPolicy,
   WorkflowConfig
@@ -448,6 +450,29 @@ export class Store {
 
   async setPluginEnabled(id: string, enabled: boolean): Promise<void> {
     this.data.extensions.plugins = { ...this.data.extensions.plugins, [id]: enabled };
+    await this.save();
+  }
+
+  async clearPluginEnabled(id: string): Promise<void> {
+    const next = { ...this.data.extensions.plugins };
+    delete next[id];
+    this.data.extensions.plugins = next;
+    await this.save();
+  }
+
+  async setPluginConfig(id: string, values: Record<string, PluginConfigValue>): Promise<void> {
+    const next = { ...this.data.extensions.pluginConfigs };
+    if (Object.keys(values).length === 0) delete next[id];
+    else next[id] = { ...values };
+    this.data.extensions.pluginConfigs = next;
+    await this.save();
+  }
+
+  async setPluginState(id: string, state: PluginStateRecord | undefined): Promise<void> {
+    const next = { ...this.data.extensions.pluginStates };
+    if (state === undefined) delete next[id];
+    else next[id] = state;
+    this.data.extensions.pluginStates = next;
     await this.save();
   }
 

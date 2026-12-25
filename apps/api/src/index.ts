@@ -11,6 +11,7 @@ export * from "./runtime/checkpoint-store.js";
 export * from "./runtime/provider-gateway.js";
 export * from "./runtime/runtime-engine.js";
 export * from "./runtime/task-lifecycle.js";
+export * from "./runtime/tool-discovery.js";
 export * from "./runtime/tool-executor.js";
 export * from "./runtime/usage-tracker.js";
 export * from "./schemas.js";

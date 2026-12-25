@@ -25,7 +25,9 @@ import {
   extensionRefreshSchema,
   extensionToggleSchema,
   mcpServerInputSchema,
-  mcpServerUpdateSchema
+  mcpServerUpdateSchema,
+  pluginConfigUpdateSchema,
+  pluginManifestPayloadSchema
 } from "@response-harness/core";
 import {
   gitDiff,
@@ -161,6 +163,27 @@ function param(request: FastifyRequest, name: string): string {
 
 function queryValue(request: FastifyRequest, name: string): string | undefined {
   return (request.query as Record<string, string | undefined>)[name];
+}
+
+const toolCatalogQuerySchema = z
+  .object({
+    query: z.string().max(100).optional(),
+    origin: z.enum(["builtin", "skill", "plugin", "mcp"]).optional(),
+    riskLevel: z.enum(["L0", "L1", "L2", "L3", "L4", "L5"]).optional(),
+    category: z.string().min(1).max(64).optional(),
+    limit: z.coerce.number().int().min(1).max(50).optional(),
+    offset: z.coerce.number().int().min(0).max(1000).optional()
+  })
+  .strict();
+
+function parseToolCatalogQuery(request: FastifyRequest) {
+  const parsed = toolCatalogQuerySchema.safeParse(request.query ?? {});
+  if (!parsed.success) {
+    throw new HarnessError("invalid_request", "Invalid tool catalog query.", {
+      details: { issues: parsed.error.issues }
+    });
+  }
+  return parsed.data;
 }
 
 function clampBudget(base: AgentBudget, options: TaskOptions | undefined): AgentBudget {
@@ -315,6 +338,19 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     return { id: workspaceId, dir };
   };
 
+  const requiredPluginWorkspace = async (
+    workspaceId: string | undefined
+  ): Promise<{ id: string; dir: string }> => {
+    const workspace = await optionalExtensionWorkspace(workspaceId);
+    if (!workspace) {
+      throw new HarnessError(
+        "invalid_request",
+        'Plugin write operations require a valid "workspace" query parameter.'
+      );
+    }
+    return workspace;
+  };
+
   const detailOf = (task: TaskInfo): TaskDetail => buildTaskDetail(task, store.readEvents(task.id));
 
   /* Health and settings */
@@ -406,6 +442,9 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   });
 
   app.get("/api/v1/config/tools", async () => ({ tools: config.toolViewsForApi() }));
+  app.get("/api/v1/config/tools/catalog", async (request) =>
+    config.searchToolCatalog(parseToolCatalogQuery(request))
+  );
   app.put("/api/v1/config/tools/:name", async (request) => {
     const body = parseBody(toolConfigInputSchema, request.body);
     return config.updateTool(param(request, "name"), body);
@@ -454,11 +493,44 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
 
   app.put("/api/v1/extensions/plugins/:id", async (request) => {
     const body = parseBody(extensionToggleSchema, request.body);
-    const workspaceId = queryValue(request, "workspace");
-    if (workspaceId !== undefined && workspaceId !== "") {
-      await extensions.refresh(await optionalExtensionWorkspace(workspaceId));
-    }
-    return extensions.setPluginEnabled(param(request, "id"), body.enabled);
+    const workspace = await requiredPluginWorkspace(queryValue(request, "workspace"));
+    return extensions.setPluginEnabled(param(request, "id"), body.enabled, workspace);
+  });
+
+  /* Stage 4 plugin detail, configuration and lifecycle */
+
+  app.get("/api/v1/extensions/plugins/:id", async (request) => {
+    const workspace = await optionalExtensionWorkspace(queryValue(request, "workspace"));
+    return extensions.pluginDetail(param(request, "id"), workspace ?? undefined);
+  });
+
+  app.post("/api/v1/extensions/plugins/install", async (request, reply) => {
+    const body = parseBody(pluginManifestPayloadSchema, request.body);
+    const workspace = await requiredPluginWorkspace(queryValue(request, "workspace"));
+    const snapshot = await extensions.installPlugin(body.manifest, workspace);
+    return reply.code(201).send(snapshot);
+  });
+
+  app.put("/api/v1/extensions/plugins/:id/config", async (request) => {
+    const body = parseBody(pluginConfigUpdateSchema, request.body);
+    const workspace = await requiredPluginWorkspace(queryValue(request, "workspace"));
+    return extensions.setPluginConfig(param(request, "id"), body.values, workspace);
+  });
+
+  app.post("/api/v1/extensions/plugins/:id/upgrade", async (request) => {
+    const body = parseBody(pluginManifestPayloadSchema, request.body);
+    const workspace = await requiredPluginWorkspace(queryValue(request, "workspace"));
+    return extensions.upgradePlugin(param(request, "id"), body.manifest, workspace);
+  });
+
+  app.post("/api/v1/extensions/plugins/:id/rollback", async (request) => {
+    const workspace = await requiredPluginWorkspace(queryValue(request, "workspace"));
+    return extensions.rollbackPlugin(param(request, "id"), workspace);
+  });
+
+  app.delete("/api/v1/extensions/plugins/:id", async (request) => {
+    const workspace = await requiredPluginWorkspace(queryValue(request, "workspace"));
+    return extensions.uninstallPlugin(param(request, "id"), workspace);
   });
 
   app.post("/api/v1/extensions/mcp", async (request, reply) => {

@@ -1,9 +1,9 @@
 # MASTER_ROADMAP
 
 - 项目：Response Harness
-- 基线：`main@b24ea75987fc61b6a744506b4d29817eac5afe9f`（2026-12-19，Stage 2 Runtime 合并后）
-- 日期：2026-12-19
-- 当前阶段状态：Stage 1、Stage 2 已完成并合并；Stage 3 扩展基础位于 PR #5 验收阶段（未合并）；Stage 4–13 未开始。
+- 基线：`main@b5ff542d1c96ddd05046e34815cd5c09b3d81fbb`（2026-12-19，Stage 3 扩展基础合并后）
+- 日期：2026-12-25
+- 当前阶段状态：Stage 1、Stage 2、Stage 3 已完成并合并；Stage 4 Plugins 插件系统增强位于 PR #6 验收阶段（含 Anthropic Agent Engineering 技术参考在 Stage 4 范围内的增补，未合并）；Stage 5–13 未开始。
 - 原则：先定方向，再补基础，再做生态；不推翻可复用成果，不用“Docker/多 Agent”掩盖缺失的配置中心、Runtime 与安全边界。
 
 > 本文件中的阶段编号为**唯一有效基线**。未经负责人明确批准，不得复用旧编号、调整顺序或提前启动后续阶段。历史路线图中“Stage 2 = Skills / Plugins / MCP”的旧编号已作废；负责人定义的 Stage 2 = Runtime 执行引擎已完成并合并，Skills / Plugins / MCP 基础由 Stage 3 承接。
@@ -12,61 +12,62 @@
 
 **已决（2026-12-13）**：负责人选择 **路线 B：基础兼容 DSH，保留独立运行时，不承诺 Cordis L2/L3**。决策记录见 [ADR-0001](adr/ADR-0001-dsh-compatibility-route-b.md)。Gate 0 不再讨论 Fork/双轨；剩余事项是云端形态与 UI 首发范围，分别在 Stage 12 与 Stage 11 前确认。
 
-| 决策项 | 结论 | 状态/产出 |
-| --- | --- | --- |
-| DSH 兼容等级 | Skills 内容 + 受控声明式扩展 + 独立 MCP；不支持 Cordis L2/L3 | **DONE**：ADR-0001 |
-| 主代码树 | 当前独立运行时；不 Fork、不双轨 | **DONE**：ADR-0001 |
-| 默认模型 | DeepSeek 默认，保留多 Provider Adapter | **DONE**：Stage 1 已落地 |
-| 云端形态 | 单用户自托管先行；多租户平台需求待确认 | **NEEDS_CONFIRMATION**：Stage 12 前确认 |
-| Codex UI 范围 | 完整工作台仍是目标，按 Stage 11 分阶段 | 待 Stage 11 前细化 |
+| 决策项        | 结论                                                         | 状态/产出                               |
+| ------------- | ------------------------------------------------------------ | --------------------------------------- |
+| DSH 兼容等级  | Skills 内容 + 受控声明式扩展 + 独立 MCP；不支持 Cordis L2/L3 | **DONE**：ADR-0001                      |
+| 主代码树      | 当前独立运行时；不 Fork、不双轨                              | **DONE**：ADR-0001                      |
+| 默认模型      | DeepSeek 默认，保留多 Provider Adapter                       | **DONE**：Stage 1 已落地                |
+| 云端形态      | 单用户自托管先行；多租户平台需求待确认                       | **NEEDS_CONFIRMATION**：Stage 12 前确认 |
+| Codex UI 范围 | 完整工作台仍是目标，按 Stage 11 分阶段                       | 待 Stage 11 前细化                      |
 
 **Gate 0 验收**
 
 - 工程验收：ADR 入仓；基线与依赖锁定；现有测试仍通过；阶段推进不降低安全与测试门槛。
 - 产品验收：负责人确认主路线、兼容边界、首发范围与不做清单（路线/主树/兼容边界已完成；云端形态与 UI 范围待对应阶段前确认）。
-- 已满足：路线/主代码树/兼容边界已书面确认；Phase 3 P0 已合并验收；Stage 1、Stage 2 已验收合并。
+- 已满足：路线/主代码树/兼容边界已书面确认；Phase 3 P0 已合并验收；Stage 1、Stage 2、Stage 3 已验收合并。
 - 未满足：云端形态（单用户 vs 多租户）在 Stage 12 前确认；Codex UI 首发范围在 Stage 11 前确认。
 
 **规则**：后续阶段严格按正式编号推进；每个阶段必须先通过工程验收与负责人验收，再启动下一阶段；不得提前实现 Stage 4–13 的能力，不因路线已决而跳过配置中心、Runtime、安全边界与测试门槛。
 
 ## 1. 保留与复用（不推翻）
 
-| 现有资产 | 处置 | 复用方式 |
-| --- | --- | --- |
-| `packages/core` Agent/预算/工具注册/事件折叠 | 保留 | 作为单 Agent 执行器与协议基础；后续阶段新增编排层而不重写 |
-| `packages/tools` 文件/路径/只读 Git/命令 | 保留 | 保持审批与路径/凭据安全边界；后续阶段补 Patch/测试工具与沙箱化执行 |
-| `packages/provider` 接口与 Adapter | 保留 | 已由 Stage 1 Provider 注册表与默认 DeepSeek 配置覆盖；后续阶段扩展路由能力 |
-| `apps/api` SSE/审批/变更/恢复与 Stage 2 Runtime | 保留 | 作为任务生命周期、检查点、事件与 Worker 拆分基础 |
-| `packages/extensions` 与扩展服务 | 保留 | Stage 3 建立的 Skills/声明式 Plugins/独立 MCP 扩展面；Stage 4/5 在其上增强 |
-| `apps/web` 审批/变更/Monaco/任务 UI | 保留 | 作为 Stage 11 Codex UI 组件来源 |
-| `apps/desktop` Electron/打包/密钥 | 保留 | Stage 11 增加无边框/工作台；发布工程沿用 |
-| Windows CI、安装验证、安全/恢复测试 | 保留 | 每阶段继续跑，不降低门槛 |
-| Phase 3 P0 安全加固（PR #1） | 已合并 | 作为命令/日志/凭据安全基线 |
+| 现有资产                                        | 处置   | 复用方式                                                                   |
+| ----------------------------------------------- | ------ | -------------------------------------------------------------------------- |
+| `packages/core` Agent/预算/工具注册/事件折叠    | 保留   | 作为单 Agent 执行器与协议基础；后续阶段新增编排层而不重写                  |
+| `packages/tools` 文件/路径/只读 Git/命令        | 保留   | 保持审批与路径/凭据安全边界；后续阶段补 Patch/测试工具与沙箱化执行         |
+| `packages/provider` 接口与 Adapter              | 保留   | 已由 Stage 1 Provider 注册表与默认 DeepSeek 配置覆盖；后续阶段扩展路由能力 |
+| `apps/api` SSE/审批/变更/恢复与 Stage 2 Runtime | 保留   | 作为任务生命周期、检查点、事件与 Worker 拆分基础                           |
+| `packages/extensions` 与扩展服务                | 保留   | Stage 3 建立的 Skills/声明式 Plugins/独立 MCP 扩展面；Stage 4/5 在其上增强 |
+| `apps/web` 审批/变更/Monaco/任务 UI             | 保留   | 作为 Stage 11 Codex UI 组件来源                                            |
+| `apps/desktop` Electron/打包/密钥               | 保留   | Stage 11 增加无边框/工作台；发布工程沿用                                   |
+| Windows CI、安装验证、安全/恢复测试             | 保留   | 每阶段继续跑，不降低门槛                                                   |
+| Phase 3 P0 安全加固（PR #1）                    | 已合并 | 作为命令/日志/凭据安全基线                                                 |
 
 ## 2. 阶段总览（正式编号）
 
-| 阶段 | 名称 | 状态 | 验收/合并证据 |
-| --- | --- | --- | --- |
-| Stage 1 | 统一配置中心与 Provider 架构 | **已完成并合并** | PR #2，Merge Commit `85720df`；阶段报告与矩阵 0.1 |
-| Stage 2 | Runtime 执行引擎 | **已完成并合并** | PR #4，Merge Commit `b24ea75`；主线 CI run `50332843450` success；阶段报告与矩阵 0.2 |
-| Stage 3 | 扩展基础（DSH Skills 基础兼容、声明式 Plugins 基础兼容、独立 MCP 集成） | **PR 验收阶段（未合并）** | PR #5 `feature/stage3-extensions`；实现、测试与路线 B 边界见 `docs/phase4/STAGE3_*`；等待负责人重新审查验收 |
-| Stage 4 | Plugins 插件系统增强 | **未开始** | 依赖 Stage 3 验收合并 |
-| Stage 5 | MCP 集成系统增强 | **未开始** | 依赖 Stage 3 验收合并 |
-| Stage 6 | Workflow 工作流引擎 | **未开始** | 依赖 Stage 1/2/3 |
-| Stage 7 | Multi-Agent 多智能体系统 | **未开始** | 依赖 Stage 6 |
-| Stage 8 | Memory 记忆系统 | **未开始** | 依赖 Stage 6/7 |
-| Stage 9 | Sandbox 安全执行环境 | **未开始** | 依赖 Stage 2/3/5 |
-| Stage 10 | DSH-Purge 内置功能套件 | **未开始** | 依赖 Stage 6/9 |
-| Stage 11 | Codex 级 Windows 桌面工作台 | **未开始** | 依赖 Stage 6/7/10 事件协议；UI 首发范围需确认 |
-| Stage 12 | Docker、自托管与部署体系 | **未开始** | 依赖 Stage 9；云端形态需确认 |
-| Stage 13 | 稳定性、正式发布与开源生态 | **未开始** | 依赖 Stage 10/11/12 |
+| 阶段     | 名称                                                                    | 状态                         | 验收/合并证据                                                                                                                                                                                                                                                                                    |
+| -------- | ----------------------------------------------------------------------- | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Stage 1  | 统一配置中心与 Provider 架构                                            | **已完成并合并**             | PR #2，Merge Commit `85720df`；阶段报告与矩阵 0.1                                                                                                                                                                                                                                                |
+| Stage 2  | Runtime 执行引擎                                                        | **已完成并合并**             | PR #4，Merge Commit `b24ea75`；主线 CI run `50332843450` success；阶段报告与矩阵 0.2                                                                                                                                                                                                             |
+| Stage 3  | 扩展基础（DSH Skills 基础兼容、声明式 Plugins 基础兼容、独立 MCP 集成） | **已完成并合并（ACCEPTED）** | PR #5 已由负责人合并，Merge Commit `b5ff542`；`main` Windows CI run `50509447563` success；报告见 `docs/phase4/STAGE3_*`                                                                                                                                                                         |
+| Stage 4  | Plugins 插件系统增强                                                    | **PR 验收阶段（未合并）**    | PR #6 `feature/stage4-plugin-enhancements`；Manifest/生命周期/管理 UI/安全兼容、10 项 Stage 4 测试与 Agent Engineering 参考增补（工具元数据/目录检索/可选动态发现，4 项测试）见 `docs/phase4/STAGE4_*` 与 `docs/architecture/ANTHROPIC_AGENT_ENGINEERING_REFERENCE.md`；等待负责人验收与合并授权 |
+| Stage 5  | MCP 集成系统增强                                                        | **未开始**                   | 依赖 Stage 4 验收合并                                                                                                                                                                                                                                                                            |
+| Stage 6  | Workflow 工作流引擎                                                     | **未开始**                   | 依赖 Stage 1/2/3/4                                                                                                                                                                                                                                                                               |
+| Stage 7  | Multi-Agent 多智能体系统                                                | **未开始**                   | 依赖 Stage 6                                                                                                                                                                                                                                                                                     |
+| Stage 8  | Memory 记忆系统                                                         | **未开始**                   | 依赖 Stage 6/7                                                                                                                                                                                                                                                                                   |
+| Stage 9  | Sandbox 安全执行环境                                                    | **未开始**                   | 依赖 Stage 2/3/5                                                                                                                                                                                                                                                                                 |
+| Stage 10 | DSH-Purge 内置功能套件                                                  | **未开始**                   | 依赖 Stage 6/9                                                                                                                                                                                                                                                                                   |
+| Stage 11 | Codex 级 Windows 桌面工作台                                             | **未开始**                   | 依赖 Stage 6/7/10 事件协议；UI 首发范围需确认                                                                                                                                                                                                                                                    |
+| Stage 12 | Docker、自托管与部署体系                                                | **未开始**                   | 依赖 Stage 9；云端形态需确认                                                                                                                                                                                                                                                                     |
+| Stage 13 | 稳定性、正式发布与开源生态                                              | **未开始**                   | 依赖 Stage 10/11/12                                                                                                                                                                                                                                                                              |
 
 **状态约束**：
 
-- Stage 3 当前只做到 **DSH Skills 内容基础兼容 + 受控声明式 Plugins 基础兼容 + 独立 MCP stdio 集成**，不得对外表述为“完整 DSH 插件兼容”或“支持 Cordis L2/L3”；
+- Stage 3 已合并验收，范围是 **DSH Skills 内容基础兼容 + 受控声明式 Plugins 基础兼容 + 独立 MCP stdio 集成**，不得对外表述为“完整 DSH 插件兼容”或“支持 Cordis L2/L3”；
+- Stage 4 在 Stage 3 基础上增强声明式 Manifest、配置 Schema、冲突诊断、完整生命周期与管理 UI，仍**不加载第三方代码、不引入 Cordis、不实现 L2/L3**；PR #6 未合并前不得将 Stage 4 标记为已验收；
 - MCP 是受审批约束的外部工具接入，**不是安全沙箱**；沙箱能力属于 Stage 9；
-- 真实第三方 DSH Skill/Plugin 包与真实第三方 MCP 服务器的端到端验证、浏览器自动化 UI E2E 在 Stage 3 仍未完成；这些限制保留到验收记录中，不以接口/单测通过替代；
-- Stage 4–13 的需求定义保留在下方路线中，全部保持未完成状态，不在本阶段提前实现或标记完成。
+- 真实第三方 DSH Skill/Plugin 包与真实第三方 MCP 服务器的端到端验证、浏览器自动化 UI E2E 仍未完成；这些限制保留到验收记录中，不以接口/单测通过替代；
+- Stage 5–13 的需求定义保留在下方路线中，全部保持未开始状态，不在本阶段提前实现或标记完成。
 
 ## 3. 阶段路线
 
@@ -98,11 +99,11 @@
 **实际状态**：PR #4 已合并（Merge Commit `b24ea75`），主线 CI run `50332843450` success。矩阵中 C19/C27/H62 仍为 PARTIAL（缺显式阶段状态、计划/测试/Agent 树、队列/Worker 等），不因 Runtime 合并而虚标完成。
 **依赖**：Stage 1。
 
-### Stage 3 — 扩展基础（DSH Skills 基础兼容、声明式 Plugins 基础兼容、独立 MCP 集成）（PR 验收中）
+### Stage 3 — 扩展基础（DSH Skills 基础兼容、声明式 Plugins 基础兼容、独立 MCP 集成）（已完成并合并）
 
 **目标**：在独立运行时上建立可发现、可授权、可审计的扩展面；**不引入 Cordis，不承诺 L2/L3**。
 
-**当前交付（PR #5，未合并）**
+**已交付（PR #5 已合并）**
 
 - SkillRegistry + 文件系统 Provider：项目/用户级 `.agents/skills`、`.dsh/skills`、SKILL.md/frontmatter 受控子集解析、优先级、冲突可见化、启停、热更新与只读 `skill` 工具。
 - 声明式 Plugin manifest：仅支持独立运行时可校验的声明式内容（元数据、`prompt:append` Prompt 贡献、`tool:alias` 内置工具只读别名）；严格 Zod Schema 拒绝代码入口与未知字段，不加载第三方 Cordis 插件模块或 `ctx` 服务。
@@ -110,7 +111,7 @@
 - 独立 MCP Client Manager：stdio JSON-RPC 连接、工具/资源发现、风险固定 L2 与审批接入、超时/取消/断连/隔离/重连/子进程回收；不依赖 Cordis，不做插件市场。
 - 扩展工具进入同一 ToolRegistry、Tool 配置（风险只增）、Agent allowlist 与审批流程；扩展配置保存在 `store.json` 的独立 `extensions` 节，变更写入 `data/extensions-audit.jsonl`，写接口沿用回环保护。
 
-**状态与验收**：实现提交 `d015178`、文档提交 `a190287` 已推送至 `feature/stage3-extensions`；Windows CI 与本地验证已通过（详见 `docs/phase4/STAGE3_FINAL_REPORT.md`）。验收阻塞问题（Plugin 默认自动启用、路线图阶段编号）的修复与新增测试见 `docs/phase4/STAGE3_ACCEPTANCE_FIX_REPORT.md`。PR #5 尚未合并，**不得**在合并前将 E37/E39/E40/E41/E42/E43 计为 DONE。
+**状态与验收**：实现提交 `d015178`、文档提交 `a190287`、验收修复提交 `dfa6477` 与 `758fc75` 已推进至 PR #5；负责人已于 2026-12-19 合并 PR #5（Merge Commit `b5ff542`），`main` Windows CI run `50509447563` **success**，Stage 3 状态 **ACCEPTED**。验收阻塞问题（Plugin 默认自动启用、路线图阶段编号）的修复与新增测试见 `docs/phase4/STAGE3_ACCEPTANCE_FIX_REPORT.md`；E37/E39/E40/E41/E42/E43 仍按真实覆盖边界保持 PARTIAL（不因合并虚标 DONE）。
 
 **依赖**：Stage 1、Stage 2；ADR-0001 兼容边界。
 
@@ -120,22 +121,28 @@
 
 **测试要求**：目录优先级、frontmatter、热更新、权限绕过、默认禁用与显式启用、风险底线、插件卸载副作用、MCP 超时/断连/隔离。
 
-### Stage 4 — Plugins 插件系统增强（未开始）
+### Stage 4 — Plugins 插件系统增强（PR 验收阶段，未合并）
 
 **目标**：在 Stage 3 受控声明式 Plugin 基础上增强插件系统能力，同时保持路线 B“不加载第三方代码模块”的安全边界。
 
-**计划交付**
+**本阶段交付（PR #6 `feature/stage4-plugin-enhancements`）**
 
-- 更完整的声明式 manifest 能力：更丰富的可校验声明式贡献类型、版本/兼容性字段、配置项校验与冲突诊断。
-- Plugin 生命周期增强：启停/升级/回滚/卸载的完整状态管理与审计，禁用/失败回滚更清晰的 UI 与错误提示。
-- 插件管理增强：配置中心插件详情、问题诊断、权限展示与变更审计查询。
-- 若需 Cordis 代码模块、L2/L3 扩展、插件市场或任意第三方 DSH 插件即插即用，必须先重开 ADR；本阶段默认不包含。
+- Manifest 增强：新增 `command:provide` / `resource:provide` 与 `commands`、`resources` 贡献；新增 `compatibility`（`minAppVersion` / `maxAppVersion` / 平台）校验；新增类型化 `config[]` Schema（`string`/`number`/`boolean`/`string-list`、默认值、必填、范围/长度/正则/枚举）及 `{{config.<key>}}` 模板引用校验；增强同名 Plugin id 与工具别名冲突/遮蔽诊断。
+- 生命周期管理：项目级 Plugin 安装（默认禁用）、启用/禁用、升级（失败自动恢复归档旧版本并写 `plugin.upgrade_failed`）、单层回滚、安全卸载；状态/配置/归档持久化到 `store.json` 并支持重启恢复；权限扩张自动禁用等待显式重新启用；风险降级拒绝；完整生命周期审计（`plugin.install/upgrade/rollback/uninstall/detect/config/enable/disable` 与失败动作）；禁用/卸载后运行中任务下一次调用立即失效。
+- 运行时：新增声明式 `plugin_command` 与 `plugin_resource`（L0、幂等、文本模板渲染，不执行代码），与 Prompt/工具别名一起进入统一 ToolRegistry、Tool 配置、Agent allowlist、Runtime 与审批策略；动态重新扫描并校验启用状态与配置。
+- API/UI：新增详情、安装、配置保存、升级、回滚、卸载 API（沿用回环写保护）；配置中心扩展页签新增插件详情视图，展示版本/状态/兼容性/权限/贡献/配置/冲突/问题/审计，所有操作按钮调用真实 API。
+- 安全与兼容：不加载第三方代码、不引入 Cordis、不实现 L2/L3；继续新插件默认禁用；保留 Stage 3 `store.json` 结构兼容与既有审计历史；MCP 边界不变（不是沙箱）。
+- Anthropic Agent Engineering 参考增补（正式需求 AR3/AR4 的 Stage 4 部分）：插件工具新增 `category`、`examples` 与 `namespace=plugin id`；模型工具描述附带示例；新增 `GET /api/v1/config/tools/catalog` 紧凑摘要/过滤/分页检索；Agent 新增可配置 `toolDiscovery: "all" | "dynamic"`，动态模式初始仅暴露 `tool_search`/`tool_load`，按需加载 Schema 并在后续步骤激活，目录仅基于已配置且已 allowlist 的注册表快照，加载工具仍受统一风险、配置禁用与审批约束；Agent UI 增加发现方式选择。详见 [Anthropic Agent Engineering 技术参考](architecture/ANTHROPIC_AGENT_ENGINEERING_REFERENCE.md)。
 
-**依赖**：Stage 3 验收合并；ADR-0001。
+**计划交付对照**：更完整声明式 manifest、生命周期增强、插件管理增强已全部实现；Cordis L2/L3/插件市场/任意第三方插件即插即用按 ADR-0001 明确不包含。Agent Engineering 参考中其余需求（AR1/AR2/AR5/AR6/AR7/AR8/AR9 及 AR3/AR4 的 MCP 延伸）已纳入后续阶段计划，本阶段不越级实现。
 
-**工程验收**：插件生命周期/升级/回滚/失败隔离测试；权限与风险底线回归；启用/禁用/卸载热更新测试；Windows CI 全绿。
+**状态与验收**：实现提交 `49ae049`（Stage 4 基础能力）与 `716ad0b`（Agent Engineering 参考增补，工具元数据/目录检索/可选动态发现）已推送至 PR #6；本地 `pnpm test` 18 文件 296 项（295 通过 / 1 跳过，含 `tests/plugin-stage4.test.ts` 18 项与 `tests/agent-reference.test.ts` 4 项）；`pnpm typecheck`、`pnpm format:check`、`pnpm build`、`pnpm --filter @response-harness/desktop bundle` 通过；Windows CI 与验收记录见 `docs/phase4/STAGE4_FINAL_REPORT.md`、`STAGE4_ACCEPTANCE_REPORT.md`。PR #6 未合并前不得标记为已验收；负责人验收并授权合并后才进入 Stage 5。
 
-**产品验收**：用户可安全管理多个声明式 Plugin 的发现、明确启用、升级/禁用/卸载与问题诊断，禁用后贡献立即消失。
+**依赖**：Stage 3 已合并验收（`main@b5ff542`）；ADR-0001。
+
+**工程验收**：插件生命周期/升级/回滚/失败隔离测试；权限与风险底线回归；启用/禁用/卸载热更新测试；配置 Schema 与冲突诊断测试；Windows CI 全绿。
+
+**产品验收**：用户可安全管理多个声明式 Plugin 的发现、明确启用、升级/回滚/禁用/卸载与问题诊断，禁用/卸载后贡献立即消失。
 **测试要求**：权限绕过、非法 manifest、风险降级、冲突、回滚与审计完整性。
 
 ### Stage 5 — MCP 集成系统增强（未开始）
@@ -146,7 +153,8 @@
 
 - 扩展传输：Streamable HTTP / SSE 与远程 MCP 接入、受控网络配置、认证/连接生命周期管理（需与 Stage 9 网络出口策略协调）。
 - 资源与提示：MCP 资源读取工具/资源注入、prompts 资源接入与权限/审批约束。
-- 工具映射增强：更好地处理参数 Schema、结果标准化、重连/健康检查、服务器错误隔离与可观测性。
+- 工具映射增强：更好地处理参数 Schema、结果标准化、结果大小限制/摘要与分页、重连/健康检查、服务器错误隔离与可观测性。
+- Agent Engineering 参考增补：AR3/AR4 延伸——MCP 工具元数据（命名空间/分类/示例）进入目录检索与可选动态发现，保持 allowlist/审批；AR7 协作边界——MCP 工具输出按不可信内容处理，与用户指令分离，禁止借 MCP 输出提权或改变审批策略。
 - 保持 MCP 工具风险至少 L2、审批边界与不信任服务器自报只读注释等安全约束。
 
 **依赖**：Stage 3 验收合并；远程网络出口与密钥隔离需与 Stage 9 协调。
@@ -166,6 +174,7 @@
 - 事件协议扩展：`workflow.*` / 阶段进度/决策/总结类事件，与 Stage 2 Runtime 事件日志兼容、可重放。
 - 配置中心与 UI：Workflow 运行态、步骤完成度、错误与历史查看；保留 Stage 1 定义校验。
 - 不引入多 Agent 协作本身（属于 Stage 7）；工作流节点优先复用现有单 Agent/Runtime 能力。
+- Agent Engineering 参考增补：AR1——确定性 Workflow/Agent 分层与 Prompt Chaining、Routing、Parallelization、Orchestrator-Workers、Evaluator-Optimizer 模式，避免无意义 Agent 调用；AR5——结构化阶段与完成条件、中断/恢复/重试、恢复不重复已完成不可逆操作、关键状态变更审计（与 Stage 2 检查点兼容）。
 
 **依赖**：Stage 1、Stage 2、Stage 3（可使用受控扩展工具）。
 
@@ -184,6 +193,7 @@
 - Planner：计划生成、用户确认/变更、计划事件与进度展示；与 Workflow/阶段事件协议协调。
 - 事件协议扩展：`plan.*`、`phase.*`、`agent.*`、`summary.*` 等；前端计划/Agent 树/时间线面板。
 - 安全约束：子 Agent 复用相同审批/工具策略/路径边界，写操作协调与取消传播，不允许通过编排越权。
+- Agent Engineering 参考增补：AR6——主 Agent 拆分与汇总、隔离子上下文、独立任务并行、依赖/冲突检测、共享文件协调、Token/成本/时间预算与子 Agent 上限；子 Agent 不得突破主 Agent 工具 allowlist、审批或预算；事件协议为 Stage 11 Agent 树提供数据。
 
 **依赖**：Stage 6；Stage 1/2 配置与 Runtime。
 
@@ -201,6 +211,7 @@
 - 用户/项目/会话级记忆模型与作用域隔离；可配置开关与保留策略。
 - 记忆读写工具、上下文注入与预算控制；记忆来源标注与冲突处理。
 - 删除/导出/审计能力；敏感信息与密钥不进入记忆。
+- Agent Engineering 参考增补：AR2——上下文预算管理、按需检索、历史压缩/摘要，保留决策/约束/任务状态/未结问题，记录上下文来源与信任级别，不可信输出不得升级为指令；AR5——结构化会话交接信息，与 Stage 6 阶段/不可逆操作账本衔接。
 
 **依赖**：Stage 6/7（Context/编排集成）；可复用 Stage 1 配置作用域设计。
 
@@ -219,6 +230,7 @@
 - 网络出口策略：域名/IP allowlist、云元数据阻断、默认拒绝；秘密/控制面隔离。
 - 将命令执行、结构化测试运行、MCP/外部进程等纳入受控边界；保留既有审批与路径/凭据防护。
 - 显式策略与审计：沙箱执行记录、拒绝原因与可观测性；Docker 容器不等同于沙箱。
+- Agent Engineering 参考增补：AR7——文件系统隔离、网络出口限制、敏感信息/控制面隔离、不可信工具输出与用户指令分离、防 Prompt Injection 提权；保留人工审批/安全硬边界，自动化审批不得绕过；MCP/Plugin/命令/外部进程统一纳入受控边界与逃逸测试。
 
 **依赖**：Stage 2、Stage 3、Stage 5（外部进程/远程接入边界）；安全基线。
 
@@ -256,6 +268,7 @@
 - Codex 风格布局：任务/计划/Timeline、文件树/多标签、Diff、终端、测试、变更、Agent 面板。
 - 动画与交互：统一设计 token、转场、流式滚动、审批/测试状态动效；可访问性与减少动效模式。
 - 实时进度：计划完成度、阶段、工具/测试/Agent 状态；基于 Stage 6/7/10 稳定事件协议。
+- Agent Engineering 参考增补：AR5/AR6/AR8 的 UI 呈现——阶段/完成条件与交接状态、Agent 树与子任务预算、工具轨迹与评估/失败原因面板；审批与风险信息清晰可见，不展示隐藏思维链，不新增绕过审批的操作入口。
 
 **依赖**：Stage 6/7/10 事件协议；Stage 1/2 配置与 Runtime；启动前确认 UI 首发范围。
 
@@ -292,6 +305,7 @@
 - 配额/用量/计费/滥用防护；OpenTelemetry、结构化日志/脱敏、指标、告警、审计存储。
 - 评估集、负载/故障测试、备份/恢复演练、安全评审与发布检查清单。
 - 代码签名、图标、SBOM、draft Release、自动更新评估；开源社区治理（CODE_OF_CONDUCT、维护者/发布流程等）。
+- Agent Engineering 参考增补：AR8——确定性自动评估、多轮任务评估、工具轨迹校验、最终环境状态校验、错误恢复/安全边界校验、回归集与能力集并纳入 CI；AR9——差分测试夹具与规模化/长稳/故障注入验证，结果可复现、可比较；不引用外部文章实验数字作为本项目指标。
 
 **依赖**：Stage 10、Stage 11、Stage 12；安全评审与发布授权。
 
@@ -309,9 +323,9 @@ ADR-0001 路线 B（已决）+ Phase 3 P0（已合并）
    │      │
    │      └─ Stage 2 Runtime 执行引擎（已完成并合并）
    │             │
-   │             └─ Stage 3 扩展基础（Skills/Plugins/MCP，PR #5 验收中）
+   │             └─ Stage 3 扩展基础（Skills/Plugins/MCP，已完成并合并）
    │                    │
-   │                    ├─ Stage 4 Plugins 插件系统增强
+   │                    ├─ Stage 4 Plugins 插件系统增强（PR #6 验收中）
    │                    ├─ Stage 5 MCP 集成系统增强 ──────────┐
    │                    └─ Stage 6 Workflow 工作流引擎          │
    │                           │                                │
@@ -336,18 +350,19 @@ ADR-0001 路线 B（已决）+ Phase 3 P0（已合并）
 
 ## 5. 工程验收与产品功能验收的区分
 
-| 类型 | 判定 | 示例 |
-| --- | --- | --- |
-| 工程验收 | 代码、测试、构建、CI、安全扫描、文档可复现 | 274 项测试、类型/格式/构建/Windows 安装验证通过、容器健康检查通过 |
-| 产品功能验收 | 真实用户场景可完成，且符合总纲 | 加载真实第三方 DSH Skill、接入真实 MCP、多 Agent 任务、无边框工作台、租户隔离 |
+| 类型         | 判定                                       | 示例                                                                              |
+| ------------ | ------------------------------------------ | --------------------------------------------------------------------------------- |
+| 工程验收     | 代码、测试、构建、CI、安全扫描、文档可复现 | 296 项测试（当前分支基线）、类型/格式/构建/Windows 安装验证通过、容器健康检查通过 |
+| 产品功能验收 | 真实用户场景可完成，且符合总纲             | 加载真实第三方 DSH Skill、接入真实 MCP、多 Agent 任务、无边框工作台、租户隔离     |
 
-**规则**：工程验收通过不等于产品功能完成；产品功能验收必须包含真实场景演示与证据，不能只看接口或目录。Stage 3 当前只有工程验收与本地假 MCP/示例 Skill 证据，真实第三方生态与 UI E2E 仍属未验证项。
+**规则**：工程验收通过不等于产品功能完成；产品功能验收必须包含真实场景演示与证据，不能只看接口或目录。Stage 3/4 当前只有工程验收与本地夹具/示例 Skill/假 MCP 证据，真实第三方生态与 UI E2E 仍属未验证项。
 
 ## 6. 每阶段统一测试门槛
 
 - 单元/集成：新增代码必须有测试；修复必须有回归用例；Plugin 等安全敏感能力必须验证最终 Prompt 注入与工具注册结果，而不仅是配置字段。
 - 安全：路径/符号链接、命令/沙箱、密钥、日志脱敏、权限/租户、回环写保护、审批与风险底线。
-- 回归：现有基线不可删除（`main` 基线：15 个测试文件 254 项；Stage 3 分支：16 个测试文件 274 项）；新增能力不得降低旧测试通过率。
+- 回归：现有基线不可删除（`main` 基线：16 个测试文件 274 项，273 通过/1 跳过；Stage 4 分支：18 个测试文件 296 项，295 通过/1 跳过）；新增能力不得降低旧测试通过率。
+- Agent Engineering 参考验收：AR1–AR9 必须按 [Anthropic Agent Engineering 技术参考](architecture/ANTHROPIC_AGENT_ENGINEERING_REFERENCE.md) 的来源、阶段、依赖与验收标准实施；状态按真实覆盖判定，未合并分支不计 DONE，参考文章实验数字不作为本项目承诺。
 - 构建：TypeScript、Prettier、Web build、Desktop bundle、Windows 包、安装/卸载。
 - CI：每次阶段修复/提交必须在最新 Head 上重新跑 Windows CI，不得复用旧提交的 CI 结果；新增 Docker/云端阶段需增加容器与部署 smoke；公众阶段需增加租户/安全测试。
 - 证据：每阶段报告记录真实命令、输出、截图/日志、CI run/SHA 与未验证项，区分“已实现 / 已测试 / 已通过 CI / 尚未验证”。
@@ -359,13 +374,14 @@ ADR-0001 路线 B（已决）+ Phase 3 P0（已合并）
 - 不把“MCP 接入”或“Docker 容器”当作安全沙箱；沙箱属于 Stage 9，网络/秘密隔离未实现前不夸大。
 - 不在没有认证/租户隔离/沙箱时开放公网。
 - 不为通过测试删除功能、降低审批、风险等级、敏感路径限制、回环写保护或日志脱敏。
-- 不提前实现 Stage 4–13；不擅自清除用户已有配置和审计历史；不重写 Git 历史、不 force push、不擅自合并 PR 或创建 Release。
+- 不提前实现 Stage 5–13；不擅自清除用户已有配置和审计历史；不重写 Git 历史、不 force push、不擅自合并 PR 或创建 Release。
+- 不引入参考文章明确不适合本项目的设计：Cordis/L2/L3、插件内任意代码执行、模型自降风险/绕过审批、以动态发现扩权、把 MCP/Docker 当沙箱、把文章实验数据当性能承诺等（详见参考文档第 4.4 节）。
 
 ## 8. 推荐下一步
 
-1. 负责人重新审查 PR #5（`feature/stage3-extensions`）的最新 Head、修复提交、Windows CI 证据与 `STAGE3_ACCEPTANCE_FIX_REPORT.md`；
-2. 验收通过并合并 PR #5 后，再同步需求矩阵 E 系列最终计数与阶段状态；
-3. 未获批准前不启动 Stage 4–13，不创建 Tag/Release，不 force push 或重写历史；
+1. 负责人审查 PR #6（`feature/stage4-plugin-enhancements`）的最新 Head、Stage 4 架构/验收/最终报告、[Anthropic Agent Engineering 技术参考](architecture/ANTHROPIC_AGENT_ENGINEERING_REFERENCE.md) 与 Windows CI 证据；
+2. 验收通过并明确授权合并 PR #6 后，同步需求矩阵 E 系列证据与阶段状态（继续按真实覆盖边界判定，不虚标 DONE）；
+3. 未获批准前不启动 Stage 5–13，不创建 Tag/Release，不 force push 或重写历史；
 4. 后续每阶段严格按本文件正式编号与依赖推进；Stage 11 前确认 Codex UI 首发范围，Stage 12 前确认云端部署形态（H58）。
 
 **本路线图已按正式阶段编号同步；路线 B 已获负责人确认，功能开发仍以阶段验收为前提。**

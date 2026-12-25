@@ -28,6 +28,7 @@ import {
   type ToolConfigInput,
   type ToolConfigRecord,
   type ToolConfigView,
+  type ToolExample,
   type ToolOrigin,
   type WorkflowConfig,
   type WorkflowConfigInput,
@@ -50,6 +51,9 @@ export interface ToolCatalogEntry {
   riskLevel: RiskLevel;
   parameters: Record<string, unknown>;
   origin: ToolOrigin;
+  namespace?: string;
+  category?: string;
+  examples?: ToolExample[];
 }
 
 /** Tool metadata contributed by extension sources (skill/plugin/MCP). */
@@ -59,6 +63,38 @@ export interface ContributedToolDescriptor {
   riskLevel: RiskLevel;
   parameters: Record<string, unknown>;
   origin: ToolOrigin;
+  namespace?: string;
+  category?: string;
+  examples?: ToolExample[];
+}
+
+export interface ToolCatalogSearchQuery {
+  query?: string;
+  origin?: ToolOrigin;
+  riskLevel?: RiskLevel;
+  category?: string;
+  limit?: number;
+  offset?: number;
+}
+
+export interface ToolCatalogSearchSummary {
+  name: string;
+  summary: string;
+  origin: ToolOrigin;
+  riskLevel: RiskLevel;
+  enabled: boolean;
+  available: boolean;
+  namespace?: string;
+  category?: string;
+  examplesCount: number;
+}
+
+export interface ToolCatalogSearchResult {
+  total: number;
+  offset: number;
+  limit: number;
+  nextOffset: number | null;
+  tools: ToolCatalogSearchSummary[];
 }
 
 export interface ResolvedAgent {
@@ -123,6 +159,7 @@ export class ConfigService {
         promptId: this.defaultPromptId(),
         allowedTools: null,
         capabilities: ["coding", "tools"],
+        toolDiscovery: "all",
         enabled: true,
         isDefault: true,
         createdAt: now,
@@ -205,7 +242,10 @@ export class ConfigService {
         description: tool.description,
         riskLevel: tool.riskLevel,
         parameters: tool.parameters,
-        origin: tool.origin
+        origin: tool.origin,
+        ...(tool.namespace === undefined ? {} : { namespace: tool.namespace }),
+        ...(tool.category === undefined ? {} : { category: tool.category }),
+        ...(tool.examples === undefined ? {} : { examples: tool.examples })
       });
     }
     return catalog;
@@ -217,6 +257,49 @@ export class ConfigService {
 
   toolViewsForApi(): ToolConfigView[] {
     return this.toolViews();
+  }
+
+  /**
+   * Compact, paginated tool catalog search for discovery UIs and clients.
+   * Full parameter schemas are only returned by the detail view / tool_load.
+   * The built-in catalog is cached; extension contributions are read live so
+   * plugin/MCP enable/disable/refresh invalidates visibility immediately.
+   */
+  searchToolCatalog(query: ToolCatalogSearchQuery): ToolCatalogSearchResult {
+    const needle = query.query?.trim().toLowerCase() ?? "";
+    const limit = Math.min(50, Math.max(1, Math.floor(query.limit ?? 20)));
+    const offset = Math.max(0, Math.floor(query.offset ?? 0));
+    const matched = this.toolViews().filter((tool) => {
+      if (query.origin !== undefined && tool.origin !== query.origin) return false;
+      if (query.riskLevel !== undefined && tool.riskLevel !== query.riskLevel) return false;
+      if (query.category !== undefined && tool.category !== query.category) return false;
+      if (needle === "") return true;
+      return [tool.name, tool.description, tool.namespace ?? "", tool.category ?? ""]
+        .join(" ")
+        .toLowerCase()
+        .includes(needle);
+    });
+    const page = matched.slice(offset, offset + limit).map((tool): ToolCatalogSearchSummary => {
+      const oneLine = tool.description.replace(/\s+/g, " ").trim();
+      return {
+        name: tool.name,
+        summary: oneLine.length > 200 ? `${oneLine.slice(0, 197)}...` : oneLine,
+        origin: tool.origin,
+        riskLevel: tool.riskLevel,
+        enabled: tool.enabled,
+        available: tool.available,
+        ...(tool.namespace === undefined ? {} : { namespace: tool.namespace }),
+        ...(tool.category === undefined ? {} : { category: tool.category }),
+        examplesCount: tool.examples?.length ?? 0
+      };
+    });
+    return {
+      total: matched.length,
+      offset,
+      limit,
+      nextOffset: offset + page.length < matched.length ? offset + page.length : null,
+      tools: page
+    };
   }
 
   private toolViews(): ToolConfigView[] {
@@ -236,6 +319,9 @@ export class ConfigService {
         parameters: tool.parameters,
         source: override === undefined ? "builtin" : "configured",
         origin: tool.origin,
+        ...(tool.namespace === undefined ? {} : { namespace: tool.namespace }),
+        ...(tool.category === undefined ? {} : { category: tool.category }),
+        ...(tool.examples === undefined ? {} : { examples: tool.examples }),
         ...(override === undefined ? {} : { updatedAt: override.updatedAt })
       });
       overrides.delete(tool.name);
@@ -404,6 +490,7 @@ export class ConfigService {
           ? null
           : [...new Set(input.allowedTools)],
       capabilities: [...new Set(input.capabilities ?? [])],
+      toolDiscovery: input.toolDiscovery ?? "all",
       enabled,
       isDefault: input.isDefault ?? (this.store.listAgents().length === 0 && enabled),
       createdAt: now,
@@ -434,6 +521,7 @@ export class ConfigService {
             : [...new Set(input.allowedTools)],
       capabilities:
         input.capabilities === undefined ? existing.capabilities : [...new Set(input.capabilities)],
+      toolDiscovery: input.toolDiscovery ?? existing.toolDiscovery ?? "all",
       enabled,
       isDefault: input.isDefault ?? (enabled ? existing.isDefault : false),
       updatedAt: Date.now()

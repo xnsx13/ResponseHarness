@@ -30,6 +30,7 @@ import { assertWorkspaceDirectory, workspacePath } from "../workspaces.js";
 import { CheckpointStore } from "./checkpoint-store.js";
 import { ProviderGateway } from "./provider-gateway.js";
 import { instrumentToolRegistry } from "./tool-executor.js";
+import { createToolDiscoveryTools, TOOL_DISCOVERY_NAMES } from "./tool-discovery.js";
 import { ACTIVE_TASK_STATES, TERMINAL_TASK_STATES } from "./task-lifecycle.js";
 import {
   emptyUsageStats,
@@ -831,12 +832,20 @@ export class RuntimeEngine {
         }
       }
       if (extensions) {
-        for (const tool of extensions.createContributedTools(baseRegistry)) {
+        for (const tool of await extensions.createContributedTools(baseRegistry, workspace)) {
           if (!baseRegistry.has(tool.name)) baseRegistry.register(tool);
         }
       }
       const configuredRegistry = config.applyToolConfig(baseRegistry, resolvedAgent.agent);
-      const registry = instrumentToolRegistry(configuredRegistry, {
+      const dynamicDiscovery = resolvedAgent.agent.toolDiscovery === "dynamic";
+      const runRegistry = new ToolRegistry();
+      for (const tool of configuredRegistry.entries()) runRegistry.register(tool);
+      if (dynamicDiscovery) {
+        for (const tool of createToolDiscoveryTools(configuredRegistry)) {
+          if (!runRegistry.has(tool.name)) runRegistry.register(tool);
+        }
+      }
+      const registry = instrumentToolRegistry(runRegistry, {
         finished: (toolName, outcome) => {
           this.fireLog(
             task.id,
@@ -850,7 +859,9 @@ export class RuntimeEngine {
         task: task.prompt,
         model: record.model
       });
-      const extensionPrompt = extensions?.systemPromptContribution() ?? "";
+      const extensionPrompt = extensions
+        ? await extensions.systemPromptContribution(workspace)
+        : "";
       const systemPrompt =
         extensionPrompt === ""
           ? baseSystemPrompt
@@ -858,14 +869,19 @@ export class RuntimeEngine {
 
 ${extensionPrompt}`;
 
+      const allowedTools =
+        resolvedAgent.agent.allowedTools === null
+          ? undefined
+          : dynamicDiscovery
+            ? [...new Set([...resolvedAgent.agent.allowedTools, ...TOOL_DISCOVERY_NAMES])]
+            : resolvedAgent.agent.allowedTools;
       const agent = new Agent({
         provider: gateway,
         tools: registry,
         budget: task.budget,
         systemPrompt,
-        ...(resolvedAgent.agent.allowedTools === null
-          ? {}
-          : { allowedTools: resolvedAgent.agent.allowedTools })
+        ...(dynamicDiscovery ? { initialToolNames: TOOL_DISCOVERY_NAMES } : {}),
+        ...(allowedTools === undefined ? {} : { allowedTools })
       });
       entry.deadline.start();
       const result = await agent.run(task.prompt, {

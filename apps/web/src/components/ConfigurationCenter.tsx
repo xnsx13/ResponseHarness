@@ -4,6 +4,7 @@ import type {
   ConfigSnapshot,
   ExtensionSnapshot,
   McpServerView,
+  PluginDetail,
   PluginStatus,
   PromptConfig,
   RiskLevel,
@@ -33,6 +34,7 @@ interface AgentForm {
   promptId: string;
   allTools: boolean;
   allowedTools: string[];
+  toolDiscovery: "all" | "dynamic";
   capabilities: string;
   enabled: boolean;
   isDefault: boolean;
@@ -61,6 +63,7 @@ const EMPTY_AGENT: AgentForm = {
   promptId: "",
   allTools: true,
   allowedTools: [],
+  toolDiscovery: "all",
   capabilities: "coding, tools",
   enabled: true,
   isDefault: false
@@ -100,6 +103,7 @@ function toAgentForm(agent: AgentConfig): AgentForm {
     promptId: agent.promptId ?? "",
     allTools: agent.allowedTools === null,
     allowedTools: agent.allowedTools ?? [],
+    toolDiscovery: agent.toolDiscovery ?? "all",
     capabilities: agent.capabilities.join(", "),
     enabled: agent.enabled,
     isDefault: agent.isDefault
@@ -383,6 +387,7 @@ function AgentSection({
         modelId: form.modelId || null,
         promptId: form.promptId || null,
         allowedTools: form.allTools ? null : form.allowedTools,
+        toolDiscovery: form.toolDiscovery,
         capabilities: form.capabilities
           .split(",")
           .map((value) => value.trim())
@@ -438,6 +443,7 @@ function AgentSection({
                 {snapshot.prompts.find((prompt) => prompt.id === agent.promptId)?.name ??
                   "默认 Prompt"}{" "}
                 · {agent.allowedTools === null ? "全部工具" : `${agent.allowedTools.length} 个工具`}
+                · {agent.toolDiscovery === "dynamic" ? "动态工具发现" : "全量工具定义"}
               </div>
             </div>
             <div className="model-actions">
@@ -512,6 +518,21 @@ function AgentSection({
               </select>
             </label>
           </div>
+          <label className="field">
+            <span>工具发现方式</span>
+            <select
+              value={form.toolDiscovery}
+              onChange={(event) =>
+                setForm({
+                  ...form,
+                  toolDiscovery: event.target.value === "dynamic" ? "dynamic" : "all"
+                })
+              }
+            >
+              <option value="all">全量工具定义（默认）</option>
+              <option value="dynamic">按需动态发现（仅先暴露 tool_search / tool_load）</option>
+            </select>
+          </label>
           <label className="field">
             <span>能力声明（逗号分隔）</span>
             <input
@@ -866,10 +887,531 @@ const PLUGIN_STATUS_LABELS: Record<PluginStatus, string> = {
   invalid: "校验失败"
 };
 
+function buildConfigDraft(detail: PluginDetail): Record<string, string | boolean> {
+  const draft: Record<string, string | boolean> = {};
+  const plugin = detail.plugin;
+  if (!plugin) return draft;
+  for (const field of plugin.configSchema) {
+    const raw = plugin.configValues[field.key] ?? field.default;
+    if (field.type === "boolean") {
+      draft[field.key] = raw === true;
+    } else if (field.type === "string-list") {
+      draft[field.key] = Array.isArray(raw) ? raw.join(", ") : "";
+    } else {
+      draft[field.key] = typeof raw === "string" || typeof raw === "number" ? String(raw) : "";
+    }
+  }
+  return draft;
+}
+
+function configDraftToValues(
+  detail: PluginDetail,
+  draft: Record<string, string | boolean>
+): { ok: true; values: Record<string, unknown> } | { ok: false; message: string } {
+  const plugin = detail.plugin;
+  if (!plugin) return { ok: false, message: "插件不存在。" };
+  const values: Record<string, unknown> = {};
+  for (const field of plugin.configSchema) {
+    const raw = draft[field.key];
+    const label = field.title || field.key;
+    if (field.type === "boolean") {
+      values[field.key] = raw === true;
+    } else if (field.type === "number") {
+      const text = typeof raw === "string" ? raw.trim() : "";
+      if (text === "") continue;
+      const parsed = Number(text);
+      if (!Number.isFinite(parsed)) {
+        return { ok: false, message: `配置项「${label}」必须是数字。` };
+      }
+      values[field.key] = parsed;
+    } else if (field.type === "string-list") {
+      const text = typeof raw === "string" ? raw : "";
+      values[field.key] = text
+        .split(/[,\n]/)
+        .map((item) => item.trim())
+        .filter((item) => item.length > 0);
+    } else {
+      const text = typeof raw === "string" ? raw : "";
+      if (text === "" && !field.required) continue;
+      if (text === "" && field.required) {
+        return { ok: false, message: `配置项「${label}」不能为空。` };
+      }
+      values[field.key] = text;
+    }
+  }
+  return { ok: true, values };
+}
+
+function PluginDetailPanel({
+  id,
+  workspaceId,
+  onBack,
+  onChanged
+}: {
+  id: string;
+  workspaceId?: string;
+  onBack: () => void;
+  onChanged: () => void;
+}) {
+  const [detail, setDetail] = useState<PluginDetail | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [configDraft, setConfigDraft] = useState<Record<string, string | boolean>>({});
+  const [configError, setConfigError] = useState<string | null>(null);
+  const [manifestText, setManifestText] = useState("");
+  const [upgradeError, setUpgradeError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+
+  const load = async (): Promise<void> => {
+    setBusy("load");
+    try {
+      const next = await api.pluginDetail(id, workspaceId);
+      setDetail(next);
+      setConfigDraft(buildConfigDraft(next));
+      setManifestText(next.manifest === null ? "" : JSON.stringify(next.manifest, null, 2));
+      setError(null);
+    } catch (loadError) {
+      setError(describeError(loadError));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  useEffect(() => {
+    void load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id, workspaceId]);
+
+  const toggle = async (enabled: boolean): Promise<void> => {
+    setBusy("toggle");
+    setActionError(null);
+    try {
+      await api.setPluginEnabled(id, enabled, workspaceId);
+      toast(`Plugin ${id} 已${enabled ? "启用" : "禁用"}`);
+      await load();
+      onChanged();
+    } catch (toggleError) {
+      setActionError(describeError(toggleError));
+      await load();
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const saveConfig = async (): Promise<void> => {
+    if (!detail?.plugin) return;
+    const converted = configDraftToValues(detail, configDraft);
+    if (!converted.ok) {
+      setConfigError(converted.message);
+      return;
+    }
+    setBusy("config");
+    setConfigError(null);
+    try {
+      await api.updatePluginConfig(id, converted.values, workspaceId);
+      toast("插件配置已保存");
+      await load();
+      onChanged();
+    } catch (saveError) {
+      setConfigError(describeError(saveError));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const upgrade = async (): Promise<void> => {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(manifestText);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        throw new Error("清单必须是 JSON 对象");
+      }
+    } catch (parseError) {
+      setUpgradeError(
+        `清单 JSON 无效：${parseError instanceof Error ? parseError.message : "解析失败"}`
+      );
+      return;
+    }
+    setBusy("upgrade");
+    setUpgradeError(null);
+    try {
+      await api.upgradePlugin(id, parsed as Record<string, unknown>, workspaceId);
+      toast("插件升级成功");
+      await load();
+      onChanged();
+    } catch (upgradeFailure) {
+      setUpgradeError(describeError(upgradeFailure));
+      await load();
+      onChanged();
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const rollback = async (): Promise<void> => {
+    if (!window.confirm(`将 Plugin「${id}」回滚到上一版本？`)) return;
+    setBusy("rollback");
+    setActionError(null);
+    try {
+      await api.rollbackPlugin(id, workspaceId);
+      toast("插件已回滚");
+      await load();
+      onChanged();
+    } catch (rollbackError) {
+      setActionError(describeError(rollbackError));
+      await load();
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const uninstall = async (): Promise<void> => {
+    if (!window.confirm(`卸载 Plugin「${id}」并删除其目录？此操作不可撤销。`)) return;
+    setBusy("uninstall");
+    setActionError(null);
+    try {
+      await api.uninstallPlugin(id, workspaceId);
+      toast("插件已卸载");
+      onChanged();
+      onBack();
+    } catch (uninstallError) {
+      setActionError(describeError(uninstallError));
+      await load();
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const setField = (key: string, value: string | boolean): void => {
+    setConfigDraft((previous) => ({ ...previous, [key]: value }));
+  };
+
+  if (!detail) {
+    return (
+      <div className="config-section">
+        <div className="settings-card-head">
+          <h3>插件详情：{id}</h3>
+          <button type="button" className="button" onClick={onBack}>
+            返回插件列表
+          </button>
+        </div>
+        {error ? <p className="form-error">{error}</p> : <p className="settings-note">加载中…</p>}
+      </div>
+    );
+  }
+
+  const plugin = detail.plugin;
+  if (!plugin) {
+    return (
+      <div className="config-section">
+        <div className="settings-card-head">
+          <h3>插件详情：{id}</h3>
+          <button type="button" className="button" onClick={onBack}>
+            返回插件列表
+          </button>
+        </div>
+        <p className="form-error">{error ?? "插件不存在。"}</p>
+      </div>
+    );
+  }
+
+  const hasWorkspace = workspaceId !== undefined && workspaceId !== "";
+  const canManage = hasWorkspace && plugin.source === "project-agents";
+  const disabledAction = busy !== null;
+
+  return (
+    <div className="config-section">
+      <div className="settings-card-head">
+        <h3>
+          插件详情：{plugin.name} <span className="chip">{plugin.id}</span>
+        </h3>
+        <button type="button" className="button" onClick={onBack}>
+          返回插件列表
+        </button>
+      </div>
+      <div className="config-summary">
+        <span className="chip">{PLUGIN_STATUS_LABELS[plugin.status]}</span>
+        <span className="chip">v{plugin.version || "-"}</span>
+        <span className="chip">Schema v{plugin.schemaVersion}</span>
+        <span className="chip">{plugin.source}</span>
+        {plugin.previousVersion ? (
+          <span className="chip">可回滚到 v{plugin.previousVersion}</span>
+        ) : null}
+        {plugin.lastOperation ? (
+          <span className="chip">最近操作 {plugin.lastOperation}</span>
+        ) : null}
+      </div>
+      <p className="settings-note">{plugin.description || "无描述"}</p>
+      <div className="model-meta">
+        位置：{plugin.location} · 启用：{plugin.enabled ? "是" : "否"} · 兼容性：
+        {plugin.compatibility
+          ? `${
+              plugin.compatibility.minAppVersion
+                ? `>= ${plugin.compatibility.minAppVersion}`
+                : "任意版本"
+            }${
+              plugin.compatibility.maxAppVersion ? ` <= ${plugin.compatibility.maxAppVersion}` : ""
+            }${
+              plugin.compatibility.platforms
+                ? ` · 平台 ${plugin.compatibility.platforms.join(", ")}`
+                : ""
+            }`
+          : "未声明"}
+      </div>
+      {!canManage ? (
+        <p className="settings-note">
+          升级、回滚和卸载仅支持当前工作区下的项目级 Plugin（.agents/plugins）。
+        </p>
+      ) : null}
+      {error ? <p className="form-error">{error}</p> : null}
+      {actionError ? <p className="form-error">{actionError}</p> : null}
+
+      {plugin.conflicts.length > 0 ? (
+        <div className="banner banner-error" role="alert">
+          <Icon name="alert" />
+          <span>冲突：{plugin.conflicts.join("；")}</span>
+        </div>
+      ) : null}
+      {plugin.issues.length > 0 ? (
+        <div className="banner banner-error" role="alert">
+          <Icon name="alert" />
+          <span>诊断：{plugin.issues.join("；")}</span>
+        </div>
+      ) : null}
+
+      <h4>生命周期操作</h4>
+      <div className="form-actions">
+        <button
+          type="button"
+          className="button button-primary"
+          disabled={disabledAction || plugin.status === "invalid"}
+          onClick={() => void toggle(!plugin.enabled)}
+        >
+          {plugin.enabled ? "禁用" : "启用"}
+        </button>
+        <button
+          type="button"
+          className="button"
+          disabled={
+            disabledAction || !canManage || !plugin.previousVersion || plugin.status === "invalid"
+          }
+          onClick={() => void rollback()}
+        >
+          回滚到 v{plugin.previousVersion ?? "-"}
+        </button>
+        <button
+          type="button"
+          className="button button-danger"
+          disabled={disabledAction || !canManage}
+          onClick={() => void uninstall()}
+        >
+          卸载
+        </button>
+      </div>
+
+      <PreviewList
+        title="权限"
+        empty="无权限声明"
+        items={plugin.permissions.map((permission) => permission)}
+      />
+
+      <PreviewList
+        title="Prompt 贡献"
+        empty="无 Prompt"
+        items={plugin.prompts.map((prompt) => `${prompt.id}：${prompt.text}`)}
+      />
+      <PreviewList
+        title="工具别名贡献"
+        empty="无工具别名"
+        items={plugin.tools.map(
+          (tool) => `${tool.name} → ${tool.extends} [${tool.riskLevel}] ${tool.description}`
+        )}
+      />
+      <PreviewList
+        title="命令贡献"
+        empty="无命令"
+        items={plugin.commands.map(
+          (command) =>
+            `${command.name}（${command.title}）：${command.description} / ${command.template}`
+        )}
+      />
+      <PreviewList
+        title="资源贡献"
+        empty="无资源"
+        items={plugin.resources.map(
+          (resource) =>
+            `${resource.id}（${resource.title}）：${resource.description} / ${resource.content}`
+        )}
+      />
+
+      <h4>配置项</h4>
+      {plugin.configSchema.length === 0 ? (
+        <p className="settings-note">此插件未声明配置项。</p>
+      ) : (
+        <form
+          className="config-form"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void saveConfig();
+          }}
+        >
+          {plugin.configSchema.map((field) => {
+            const raw = configDraft[field.key];
+            const label = field.title || field.key;
+            return (
+              <div key={field.key} className="field">
+                <span>
+                  {label} <span className="chip">{field.key}</span>{" "}
+                  <span className="chip">{field.type}</span>
+                  {field.required ? <span className="chip">必填</span> : null}
+                </span>
+                {field.type === "boolean" ? (
+                  <label className="checkbox">
+                    <input
+                      type="checkbox"
+                      checked={raw === true}
+                      disabled={disabledAction}
+                      onChange={(event) => setField(field.key, event.target.checked)}
+                    />
+                    <span>启用</span>
+                  </label>
+                ) : field.type === "string" && field.options ? (
+                  <select
+                    value={typeof raw === "string" ? raw : ""}
+                    disabled={disabledAction}
+                    onChange={(event) => setField(field.key, event.target.value)}
+                  >
+                    <option value="">（未设置）</option>
+                    {field.options.map((option) => (
+                      <option key={option} value={option}>
+                        {option}
+                      </option>
+                    ))}
+                  </select>
+                ) : field.type === "string-list" && field.options ? (
+                  <div className="config-tool-grid">
+                    {field.options.map((option) => {
+                      const selected = (typeof raw === "string" ? raw : "")
+                        .split(",")
+                        .map((item) => item.trim())
+                        .filter((item) => item.length > 0);
+                      return (
+                        <label key={option} className="checkbox">
+                          <input
+                            type="checkbox"
+                            checked={selected.includes(option)}
+                            disabled={disabledAction}
+                            onChange={(event) => {
+                              const next = event.target.checked
+                                ? [...selected, option]
+                                : selected.filter((item) => item !== option);
+                              setField(field.key, next.join(", "));
+                            }}
+                          />
+                          <span>{option}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <input
+                    type={field.type === "number" ? "number" : "text"}
+                    value={typeof raw === "string" ? raw : ""}
+                    disabled={disabledAction}
+                    onChange={(event) => setField(field.key, event.target.value)}
+                  />
+                )}
+                <span className="model-meta">
+                  {field.description || "无说明"}
+                  {field.default !== undefined ? ` · 默认 ${JSON.stringify(field.default)}` : ""}
+                  {field.min !== undefined ? ` · min ${field.min}` : ""}
+                  {field.max !== undefined ? ` · max ${field.max}` : ""}
+                  {field.maxLength !== undefined ? ` · maxLength ${field.maxLength}` : ""}
+                  {field.pattern !== undefined ? ` · pattern ${field.pattern}` : ""}
+                </span>
+              </div>
+            );
+          })}
+          {configError ? <p className="form-error">{configError}</p> : null}
+          <div className="form-actions">
+            <button type="submit" className="button button-primary" disabled={disabledAction}>
+              保存配置
+            </button>
+          </div>
+        </form>
+      )}
+
+      <h4>升级清单</h4>
+      <div className="config-form">
+        <label className="field">
+          <span>目标 plugin.json（提交后校验失败会自动回滚到当前版本）</span>
+          <textarea
+            rows={12}
+            value={manifestText}
+            disabled={disabledAction}
+            onChange={(event) => setManifestText(event.target.value)}
+          />
+        </label>
+        {upgradeError ? <p className="form-error">{upgradeError}</p> : null}
+        <div className="form-actions">
+          <button
+            type="button"
+            className="button button-primary"
+            disabled={disabledAction || !canManage || plugin.status === "invalid"}
+            onClick={() => void upgrade()}
+          >
+            升级到清单版本
+          </button>
+        </div>
+      </div>
+
+      <h4>审计记录</h4>
+      {detail.audit.length === 0 ? (
+        <p className="settings-note">暂无审计记录。</p>
+      ) : (
+        <ul className="config-list">
+          {detail.audit.map((entry, index) => (
+            <li key={`${entry.ts}:${index}`} className="config-item">
+              <div>
+                <strong>{entry.action}</strong> <span className="chip">{entry.target}</span>
+                <div className="model-meta">
+                  {new Date(entry.ts).toLocaleString()} {entry.detail ?? ""}
+                </div>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+function PreviewList({ title, empty, items }: { title: string; empty: string; items: string[] }) {
+  return (
+    <>
+      <h4>{title}</h4>
+      {items.length === 0 ? (
+        <p className="settings-note">{empty}</p>
+      ) : (
+        <ul className="config-list">
+          {items.map((item, index) => (
+            <li key={index} className="config-item">
+              <div className="model-meta" style={{ whiteSpace: "pre-wrap" }}>
+                {item}
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
+  );
+}
+
 function ExtensionSection({ workspaceId }: { workspaceId?: string }) {
   const [snapshot, setSnapshot] = useState<ExtensionSnapshot | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [selectedPluginId, setSelectedPluginId] = useState<string | null>(null);
   const [form, setForm] = useState<McpForm>(EMPTY_MCP);
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -1003,6 +1545,22 @@ function ExtensionSection({ workspaceId }: { workspaceId?: string }) {
     );
   }
 
+  if (selectedPluginId) {
+    return (
+      <PluginDetailPanel
+        id={selectedPluginId}
+        workspaceId={workspaceId}
+        onBack={() => {
+          setSelectedPluginId(null);
+          void load(false);
+        }}
+        onChanged={() => {
+          void load(false);
+        }}
+      />
+    );
+  }
+
   return (
     <div className="config-section">
       <div className="settings-card-head">
@@ -1123,11 +1681,20 @@ function ExtensionSection({ workspaceId }: { workspaceId?: string }) {
                   <input
                     type="checkbox"
                     checked={plugin.enabled}
-                    disabled={plugin.status === "invalid" || busy === `plugin:${plugin.id}`}
+                    disabled={
+                      !workspaceId || plugin.status === "invalid" || busy === `plugin:${plugin.id}`
+                    }
                     onChange={(event) => void togglePlugin(plugin.id, event.target.checked)}
                   />
                   <span>启用</span>
                 </label>
+                <button
+                  type="button"
+                  className="button"
+                  onClick={() => setSelectedPluginId(plugin.id)}
+                >
+                  详情
+                </button>
               </div>
             </li>
           ))}

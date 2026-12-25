@@ -11,6 +11,7 @@ import type {
   ExtensionSnapshot,
   McpServerInput,
   McpServerUpdateInput,
+  PluginDetail,
   CreateTaskRequest,
   FileContent,
   FileEntry,
@@ -64,6 +65,12 @@ export interface RuntimeSettingsInfo {
 export interface DirectoryListing {
   entries: FileEntry[];
   remaining: number;
+}
+
+function workspaceQuery(workspaceId?: string): string {
+  return workspaceId === undefined || workspaceId === ""
+    ? ""
+    : `?workspace=${encodeURIComponent(workspaceId)}`;
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -287,12 +294,48 @@ export const api = {
     workspaceId?: string
   ): Promise<ExtensionSnapshot> =>
     request<ExtensionSnapshot>(
-      `/api/v1/extensions/plugins/${encodeURIComponent(id)}${
-        workspaceId === undefined || workspaceId === ""
-          ? ""
-          : `?workspace=${encodeURIComponent(workspaceId)}`
-      }`,
+      `/api/v1/extensions/plugins/${encodeURIComponent(id)}${workspaceQuery(workspaceId)}`,
       { ...json({ enabled }), method: "PUT" }
+    ),
+  pluginDetail: (id: string, workspaceId?: string): Promise<PluginDetail> =>
+    request<PluginDetail>(
+      `/api/v1/extensions/plugins/${encodeURIComponent(id)}${workspaceQuery(workspaceId)}`
+    ),
+  installPlugin: (
+    manifest: Record<string, unknown>,
+    workspaceId?: string
+  ): Promise<ExtensionSnapshot> =>
+    request<ExtensionSnapshot>(
+      `/api/v1/extensions/plugins/install${workspaceQuery(workspaceId)}`,
+      json({ manifest })
+    ),
+  updatePluginConfig: (
+    id: string,
+    values: Record<string, unknown>,
+    workspaceId?: string
+  ): Promise<ExtensionSnapshot> =>
+    request<ExtensionSnapshot>(
+      `/api/v1/extensions/plugins/${encodeURIComponent(id)}/config${workspaceQuery(workspaceId)}`,
+      { ...json({ values }), method: "PUT" }
+    ),
+  upgradePlugin: (
+    id: string,
+    manifest: Record<string, unknown>,
+    workspaceId?: string
+  ): Promise<ExtensionSnapshot> =>
+    request<ExtensionSnapshot>(
+      `/api/v1/extensions/plugins/${encodeURIComponent(id)}/upgrade${workspaceQuery(workspaceId)}`,
+      json({ manifest })
+    ),
+  rollbackPlugin: (id: string, workspaceId?: string): Promise<ExtensionSnapshot> =>
+    request<ExtensionSnapshot>(
+      `/api/v1/extensions/plugins/${encodeURIComponent(id)}/rollback${workspaceQuery(workspaceId)}`,
+      { method: "POST" }
+    ),
+  uninstallPlugin: (id: string, workspaceId?: string): Promise<ExtensionSnapshot> =>
+    request<ExtensionSnapshot>(
+      `/api/v1/extensions/plugins/${encodeURIComponent(id)}${workspaceQuery(workspaceId)}`,
+      { method: "DELETE" }
     ),
   createMcpServer: (body: McpServerInput): Promise<ExtensionSnapshot> =>
     request<ExtensionSnapshot>("/api/v1/extensions/mcp", json(body)),

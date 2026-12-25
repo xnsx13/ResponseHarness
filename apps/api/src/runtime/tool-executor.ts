@@ -37,6 +37,11 @@ export function normalizeToolExecutionResult(result: ToolExecutionResult): ToolE
   if (result.changes && result.changes.length > 0) {
     normalized.changes = result.changes.map((change) => ({ ...change }));
   }
+  if (result.activateTools && result.activateTools.length > 0) {
+    normalized.activateTools = [
+      ...new Set(result.activateTools.filter((name) => typeof name === "string"))
+    ];
+  }
   return normalized;
 }
 

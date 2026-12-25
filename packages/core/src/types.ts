@@ -61,6 +61,12 @@ export interface ModelProvider {
 /** Permission levels from spec/SECURITY.md. */
 export type RiskLevel = "L0" | "L1" | "L2" | "L3" | "L4" | "L5";
 
+/** Declarative usage example attached to a tool contribution. */
+export interface ToolExample {
+  description?: string;
+  arguments: Record<string, string | number | boolean | string[]>;
+}
+
 export type ToolPolicy = "allow" | "ask" | "deny";
 
 export interface ToolContext {
@@ -94,6 +100,8 @@ export interface ToolExecutionResult {
   truncated?: boolean;
   error?: ToolErrorInfo;
   changes?: FileChange[];
+  /** Tool names activated for subsequent model requests (dynamic tool discovery). */
+  activateTools?: string[];
 }
 
 export interface RegisteredTool {
@@ -106,6 +114,10 @@ export interface RegisteredTool {
   readonly riskLevel: RiskLevel;
   readonly idempotent: boolean;
   readonly timeoutMs?: number;
+  /** Optional tool namespace/capability metadata used by discovery and catalog views. */
+  readonly namespace?: string;
+  readonly category?: string;
+  readonly examples?: ToolExample[];
   /** Validates raw model arguments; throws a HarnessError with code tool_invalid_input. */
   validate(input: unknown): unknown;
   execute(input: unknown, context: ToolContext): Promise<ToolExecutionResult>;
