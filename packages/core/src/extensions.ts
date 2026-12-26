@@ -148,11 +148,32 @@ export interface PluginDetail {
   audit: ExtensionAuditEntry[];
 }
 
+export type McpTransportKind = "stdio" | "streamable-http" | "sse";
+
+export type McpAuthConfig =
+  | { type: "none" }
+  | { type: "bearer" }
+  | { type: "oauth-client-credentials"; tokenUrl: string; clientId: string; scope?: string };
+
+export interface McpNetworkPolicyConfig {
+  /** Allow RFC1918/CGNAT/ULA private ranges; link-local and cloud metadata stay blocked. */
+  allowPrivate?: boolean;
+  /** Optional exact host or *.example.com allowlist. */
+  allowedHosts?: string[];
+}
+
 export interface McpServerConfig {
   id: string;
   name: string;
+  /** Defaults to "stdio" when omitted by legacy store.json records. */
+  transport?: McpTransportKind;
   command: string;
   args: string[];
+  url?: string;
+  auth?: McpAuthConfig;
+  network?: McpNetworkPolicyConfig;
+  /** Upper bound of model-facing text produced per MCP call; defaults to 512 KiB. */
+  maxResultChars?: number;
   enabled: boolean;
   timeoutMs: number;
 }
@@ -165,6 +186,8 @@ export interface McpToolDescriptor {
   description: string;
   riskLevel: RiskLevel;
   inputSchema: Record<string, unknown>;
+  category?: string;
+  examples?: ToolExample[];
 }
 
 export interface McpResourceDescriptor {
@@ -172,6 +195,18 @@ export interface McpResourceDescriptor {
   name: string;
   description: string | null;
   mimeType: string | null;
+}
+
+export interface McpPromptArgument {
+  name: string;
+  description: string | null;
+  required: boolean;
+}
+
+export interface McpPromptDescriptor {
+  name: string;
+  description: string | null;
+  arguments: McpPromptArgument[];
 }
 
 export type McpServerStatus = "disabled" | "connected" | "error" | "stopped";
@@ -182,6 +217,13 @@ export interface McpServerView extends McpServerConfig {
   serverInfo: { name: string; version: string } | null;
   tools: McpToolDescriptor[];
   resources: McpResourceDescriptor[];
+  prompts: McpPromptDescriptor[];
+  hasAuthToken: boolean;
+  lastConnectedAt: number | null;
+  lastHealthCheckAt: number | null;
+  reconnectCount: number;
+  toolCallCount: number;
+  toolErrorCount: number;
 }
 
 export interface ExtensionIssue {
@@ -243,23 +285,76 @@ const pluginIdPattern = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const pluginConfigKeyPattern = /^[a-zA-Z][a-zA-Z0-9._-]{0,63}$/;
 const semverPattern = /^\d+\.\d+\.\d+$/;
 const controlCharsPattern = /[\0\r\n]/;
+const mcpAllowedHostPattern = /^(?:\*\.)?[a-zA-Z0-9](?:[a-zA-Z0-9.-]*[a-zA-Z0-9])?$/;
 
-export const mcpServerInputSchema = z
+const mcpHttpUrlSchema = z
+  .string()
+  .trim()
+  .url()
+  .max(2000)
+  .refine((value) => {
+    try {
+      const parsed = new URL(value);
+      if (parsed.username !== "" || parsed.password !== "") return false;
+      if (parsed.protocol === "https:") return true;
+      if (parsed.protocol !== "http:") return false;
+      const host = parsed.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+      return host === "localhost" || host === "::1" || host.startsWith("127.");
+    } catch {
+      return false;
+    }
+  }, "MCP url must use https: (http: is allowed for localhost/127.x/::1 loopback only) and must not embed credentials.");
+
+export const mcpAuthConfigSchema = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("none") }).strict(),
+  z.object({ type: z.literal("bearer") }).strict(),
+  z
+    .object({
+      type: z.literal("oauth-client-credentials"),
+      tokenUrl: mcpHttpUrlSchema,
+      clientId: z.string().trim().min(1).max(200),
+      scope: z.string().trim().max(500).optional()
+    })
+    .strict()
+]);
+
+export const mcpNetworkPolicySchema = z
+  .object({
+    allowPrivate: z.boolean().optional(),
+    allowedHosts: z
+      .array(
+        z
+          .string()
+          .trim()
+          .min(1)
+          .max(253)
+          .regex(
+            mcpAllowedHostPattern,
+            "allowedHosts entries must be hostnames or *.domain patterns."
+          )
+      )
+      .max(32)
+      .optional()
+  })
+  .strict();
+
+const mcpServerFieldsSchema = z
   .object({
     id: z
       .string()
       .regex(mcpIdPattern, "MCP server id must use lowercase letters, digits, '_' or '-' (max 32).")
       .optional(),
     name: z.string().trim().min(1).max(100),
+    transport: z.enum(["stdio", "streamable-http", "sse"]).optional(),
     command: z
       .string()
       .trim()
-      .min(1)
       .max(500)
       .refine(
         (value) => !controlCharsPattern.test(value),
         "Command cannot contain control characters."
-      ),
+      )
+      .optional(),
     args: z
       .array(
         z
@@ -272,12 +367,73 @@ export const mcpServerInputSchema = z
       )
       .max(50)
       .optional(),
+    url: mcpHttpUrlSchema.optional(),
+    auth: mcpAuthConfigSchema.optional(),
+    authToken: z
+      .string()
+      .max(8192)
+      .refine(
+        (value) => !/[\0-\x1f\x7f]/.test(value),
+        "authToken cannot contain control characters."
+      )
+      .nullable()
+      .optional(),
+    network: mcpNetworkPolicySchema.optional(),
+    maxResultChars: z.number().int().min(1024).max(524_288).optional(),
     enabled: z.boolean().optional(),
     timeoutMs: z.number().int().min(100).max(120_000).optional()
   })
   .strict();
 
-export const mcpServerUpdateSchema = mcpServerInputSchema.omit({ id: true });
+function refineMcpTransport(
+  value: {
+    transport?: McpTransportKind;
+    command?: string;
+    url?: string;
+  },
+  ctx: z.RefinementCtx
+): void {
+  const transport = value.transport ?? "stdio";
+  if (transport === "stdio") {
+    if (!value.command || value.command.trim() === "") {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["command"],
+        message: "stdio MCP servers require a non-empty command."
+      });
+    }
+    if (value.url !== undefined) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["url"],
+        message: "url is only allowed for remote HTTP/SSE MCP transports."
+      });
+    }
+    return;
+  }
+  if (!value.url) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["url"],
+      message: "Remote HTTP/SSE MCP servers require a url."
+    });
+  }
+  if (value.command !== undefined && value.command.trim() !== "") {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["command"],
+      message: "command must not be set for remote HTTP/SSE MCP transports."
+    });
+  }
+}
+
+export const mcpServerInputSchema = mcpServerFieldsSchema.superRefine(refineMcpTransport);
+
+export const mcpServerUpdateSchema = mcpServerFieldsSchema
+  .omit({ id: true, name: true })
+  .extend({ name: z.string().trim().min(1).max(100).optional() })
+  .strict()
+  .superRefine(refineMcpTransport);
 
 export type McpServerInput = z.infer<typeof mcpServerInputSchema>;
 export type McpServerUpdateInput = z.infer<typeof mcpServerUpdateSchema>;
@@ -541,6 +697,54 @@ function normalizePluginStates(raw: unknown): Record<string, PluginStateRecord> 
   return result;
 }
 
+export type McpNormalizedInput = z.infer<typeof mcpServerFieldsSchema> & {
+  transport?: McpTransportKind;
+};
+
+/** Builds a persisted MCP config from validated input; authToken is never stored here. */
+export function normalizeMcpServerConfig(
+  input: {
+    name: string;
+    transport?: McpTransportKind;
+    command?: string;
+    args?: string[];
+    url?: string;
+    auth?: McpAuthConfig;
+    network?: McpNetworkPolicyConfig;
+    maxResultChars?: number;
+    enabled?: boolean;
+    timeoutMs?: number;
+  },
+  id: string
+): McpServerConfig {
+  const transport = input.transport ?? "stdio";
+  const remote = transport !== "stdio";
+  return {
+    id,
+    name: input.name.trim(),
+    transport,
+    command: remote ? "" : (input.command ?? "").trim(),
+    args: remote ? [] : (input.args ?? []).map((arg) => arg),
+    ...(remote && input.url !== undefined ? { url: input.url } : {}),
+    auth: input.auth ?? { type: "none" },
+    ...(input.network === undefined
+      ? {}
+      : {
+          network: {
+            ...(input.network.allowPrivate === undefined
+              ? {}
+              : { allowPrivate: input.network.allowPrivate }),
+            ...(input.network.allowedHosts === undefined
+              ? {}
+              : { allowedHosts: [...input.network.allowedHosts] })
+          }
+        }),
+    maxResultChars: input.maxResultChars ?? 524_288,
+    enabled: input.enabled ?? true,
+    timeoutMs: input.timeoutMs ?? 30_000
+  };
+}
+
 /** Normalizes extension settings loaded from older store.json files. */
 export function normalizeExtensionSettings(raw: unknown): ExtensionSettings {
   if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
@@ -553,24 +757,26 @@ export function normalizeExtensionSettings(raw: unknown): ExtensionSettings {
     for (const item of candidate.mcpServers) {
       if (item === null || typeof item !== "object" || Array.isArray(item)) continue;
       const record = item as Record<string, unknown>;
+      const transport =
+        record.transport === "streamable-http" || record.transport === "sse"
+          ? record.transport
+          : "stdio";
       const parsed = mcpServerInputSchema.safeParse({
         id: record.id,
         name: record.name,
-        command: record.command,
-        args: record.args ?? [],
+        transport,
+        command: transport === "stdio" ? record.command : undefined,
+        args: transport === "stdio" ? (record.args ?? []) : undefined,
+        url: transport === "stdio" ? undefined : record.url,
+        auth: record.auth,
+        network: record.network,
+        maxResultChars: record.maxResultChars,
         enabled: record.enabled ?? true,
         timeoutMs: record.timeoutMs ?? 30_000
       });
       if (!parsed.success || !parsed.data.id || seen.has(parsed.data.id)) continue;
       seen.add(parsed.data.id);
-      servers.push({
-        id: parsed.data.id,
-        name: parsed.data.name,
-        command: parsed.data.command,
-        args: parsed.data.args ?? [],
-        enabled: parsed.data.enabled ?? true,
-        timeoutMs: parsed.data.timeoutMs ?? 30_000
-      });
+      servers.push(normalizeMcpServerConfig(parsed.data, parsed.data.id));
     }
   }
   return {

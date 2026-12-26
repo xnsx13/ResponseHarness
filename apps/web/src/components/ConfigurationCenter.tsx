@@ -3,6 +3,8 @@ import type {
   AgentConfig,
   ConfigSnapshot,
   ExtensionSnapshot,
+  McpServerInput,
+  McpServerUpdateInput,
   McpServerView,
   PluginDetail,
   PluginStatus,
@@ -858,8 +860,19 @@ function WorkflowSection({
 interface McpForm {
   id: string;
   name: string;
+  transport: "stdio" | "streamable-http" | "sse";
   command: string;
   args: string;
+  url: string;
+  authType: "none" | "bearer" | "oauth-client-credentials";
+  authToken: string;
+  clearAuthToken: boolean;
+  oauthTokenUrl: string;
+  oauthClientId: string;
+  oauthScope: string;
+  allowPrivate: boolean;
+  allowedHosts: string;
+  maxResultChars: string;
   enabled: boolean;
   timeoutMs: string;
 }
@@ -867,11 +880,45 @@ interface McpForm {
 const EMPTY_MCP: McpForm = {
   id: "",
   name: "",
+  transport: "stdio",
   command: "",
   args: "[]",
+  url: "",
+  authType: "none",
+  authToken: "",
+  clearAuthToken: false,
+  oauthTokenUrl: "",
+  oauthClientId: "",
+  oauthScope: "",
+  allowPrivate: false,
+  allowedHosts: "",
+  maxResultChars: "524288",
   enabled: true,
   timeoutMs: "30000"
 };
+
+function mcpFormFromView(server: McpServerView): McpForm {
+  const auth = server.auth ?? { type: "none" };
+  return {
+    id: server.id,
+    name: server.name,
+    transport: server.transport ?? "stdio",
+    command: server.command,
+    args: JSON.stringify(server.args),
+    url: server.url ?? "",
+    authType: auth.type,
+    authToken: "",
+    clearAuthToken: false,
+    oauthTokenUrl: auth.type === "oauth-client-credentials" ? auth.tokenUrl : "",
+    oauthClientId: auth.type === "oauth-client-credentials" ? auth.clientId : "",
+    oauthScope: auth.type === "oauth-client-credentials" ? (auth.scope ?? "") : "",
+    allowPrivate: server.network?.allowPrivate === true,
+    allowedHosts: (server.network?.allowedHosts ?? []).join(", "),
+    maxResultChars: String(server.maxResultChars ?? 524_288),
+    enabled: server.enabled,
+    timeoutMs: String(server.timeoutMs)
+  };
+}
 
 const MCP_STATUS_LABELS: Record<McpServerView["status"], string> = {
   connected: "已连接",
@@ -1413,6 +1460,7 @@ function ExtensionSection({ workspaceId }: { workspaceId?: string }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [selectedPluginId, setSelectedPluginId] = useState<string | null>(null);
   const [form, setForm] = useState<McpForm>(EMPTY_MCP);
+  const [editingMcpId, setEditingMcpId] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -1464,18 +1512,34 @@ function ExtensionSection({ workspaceId }: { workspaceId?: string }) {
   const toggleServer = async (server: McpServerView, enabled: boolean): Promise<void> => {
     setBusy(`mcp:${server.id}`);
     try {
-      setSnapshot(
-        await api.updateMcpServer(server.id, {
-          name: server.name,
-          command: server.command,
-          args: server.args,
-          enabled,
-          timeoutMs: server.timeoutMs
-        })
-      );
+      setSnapshot(await api.updateMcpServer(server.id, { enabled }));
       toast(`MCP 服务 ${server.id} 已${enabled ? "启用" : "禁用"}`);
     } catch (toggleError) {
       toast(`更新 MCP 服务失败：${describeError(toggleError)}`);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const reconnectServer = async (server: McpServerView): Promise<void> => {
+    setBusy(`mcp:${server.id}`);
+    try {
+      setSnapshot(await api.reconnectMcpServer(server.id));
+      toast(`MCP 服务 ${server.id} 已重连`);
+    } catch (reconnectError) {
+      toast(`MCP 重连失败：${describeError(reconnectError)}`);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const healthServer = async (server: McpServerView): Promise<void> => {
+    setBusy(`mcp:${server.id}`);
+    try {
+      setSnapshot(await api.checkMcpServerHealth(server.id));
+      toast(`MCP 服务 ${server.id} 健康检查已完成`);
+    } catch (healthError) {
+      toast(`健康检查失败：${describeError(healthError)}`);
     } finally {
       setBusy(null);
     }
@@ -1486,6 +1550,10 @@ function ExtensionSection({ workspaceId }: { workspaceId?: string }) {
     setBusy(`mcp:${server.id}`);
     try {
       setSnapshot(await api.deleteMcpServer(server.id));
+      if (editingMcpId === server.id) {
+        setEditingMcpId(null);
+        setForm(EMPTY_MCP);
+      }
       toast("MCP 服务已删除");
     } catch (removeError) {
       toast(`删除 MCP 服务失败：${describeError(removeError)}`);
@@ -1494,41 +1562,123 @@ function ExtensionSection({ workspaceId }: { workspaceId?: string }) {
     }
   };
 
-  const addServer = async () => {
-    if (!form.name.trim() || !form.command.trim()) {
-      setFormError("名称和命令不能为空。");
-      return;
-    }
-    let args: string[];
-    try {
-      const parsed = JSON.parse(form.args.trim() === "" ? "[]" : form.args);
-      if (!Array.isArray(parsed) || parsed.some((item) => typeof item !== "string")) {
-        throw new Error("args must be an array of strings");
-      }
-      args = parsed as string[];
-    } catch {
-      setFormError('参数必须是 JSON 字符串数组，例如 ["server.js"]。');
-      return;
-    }
+  const buildMcpPayload = ():
+    { ok: true; value: McpServerInput & McpServerUpdateInput } | { ok: false; message: string } => {
+    if (!form.name.trim()) return { ok: false, message: "名称不能为空。" };
     const timeoutMs = Number(form.timeoutMs);
     if (!Number.isInteger(timeoutMs) || timeoutMs < 100 || timeoutMs > 120000) {
-      setFormError("超时必须是 100 到 120000 之间的整数（毫秒）。");
+      return { ok: false, message: "超时必须是 100 到 120000 之间的整数（毫秒）。" };
+    }
+    const maxResultChars = Number(form.maxResultChars);
+    if (!Number.isInteger(maxResultChars) || maxResultChars < 1024 || maxResultChars > 524288) {
+      return { ok: false, message: "结果上限必须是 1024 到 524288 之间的整数（字符）。" };
+    }
+
+    let args: string[] = [];
+    if (form.transport === "stdio") {
+      if (!form.command.trim()) return { ok: false, message: "本地 stdio 模式命令不能为空。" };
+      try {
+        const parsed: unknown = JSON.parse(form.args.trim() === "" ? "[]" : form.args);
+        if (!Array.isArray(parsed) || parsed.some((item) => typeof item !== "string")) {
+          throw new Error("args must be an array of strings");
+        }
+        args = parsed as string[];
+      } catch {
+        return { ok: false, message: '参数必须是 JSON 字符串数组，例如 ["server.js"]。' };
+      }
+    } else {
+      if (!form.url.trim()) return { ok: false, message: "远程 MCP 必须填写 URL。" };
+      try {
+        const parsedUrl = new URL(form.url.trim());
+        if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:")
+          throw new Error("scheme");
+      } catch {
+        return {
+          ok: false,
+          message: "远程 MCP URL 必须是合法的 http(s) 地址（非回环地址强制 https）。"
+        };
+      }
+    }
+
+    if (form.authType !== "none" && form.transport === "stdio") {
+      return { ok: false, message: "Bearer / OAuth 认证仅适用于远程 HTTP/SSE MCP。" };
+    }
+    if (form.authType === "oauth-client-credentials") {
+      if (!form.oauthTokenUrl.trim() || !form.oauthClientId.trim()) {
+        return { ok: false, message: "OAuth Client Credentials 必须填写 Token URL 和 Client ID。" };
+      }
+    }
+
+    const allowedHosts = form.allowedHosts
+      .split(/[\n,]+/)
+      .map((item) => item.trim())
+      .filter((item) => item !== "");
+    const network =
+      form.allowPrivate || allowedHosts.length > 0
+        ? {
+            ...(form.allowPrivate ? { allowPrivate: true } : {}),
+            ...(allowedHosts.length > 0 ? { allowedHosts } : {})
+          }
+        : undefined;
+
+    const auth: McpServerInput["auth"] =
+      form.transport === "stdio" || form.authType === "none"
+        ? { type: "none" }
+        : form.authType === "bearer"
+          ? { type: "bearer" }
+          : {
+              type: "oauth-client-credentials",
+              tokenUrl: form.oauthTokenUrl.trim(),
+              clientId: form.oauthClientId.trim(),
+              ...(form.oauthScope.trim() ? { scope: form.oauthScope.trim() } : {})
+            };
+
+    const authToken =
+      form.clearAuthToken || form.authType === "none"
+        ? null
+        : form.authToken.trim() !== ""
+          ? form.authToken.trim()
+          : undefined;
+
+    const value: McpServerInput & McpServerUpdateInput = {
+      name: form.name.trim(),
+      transport: form.transport,
+      command: form.transport === "stdio" ? form.command.trim() : undefined,
+      args: form.transport === "stdio" ? args : undefined,
+      url: form.transport === "stdio" ? undefined : form.url.trim(),
+      auth,
+      authToken,
+      network,
+      maxResultChars,
+      enabled: form.enabled,
+      timeoutMs
+    };
+    return { ok: true, value };
+  };
+
+  const saveServer = async () => {
+    const built = buildMcpPayload();
+    if (!built.ok) {
+      setFormError(built.message);
       return;
     }
     setSaving(true);
     try {
-      const next = await api.createMcpServer({
-        ...(form.id.trim() === "" ? {} : { id: form.id.trim() }),
-        name: form.name.trim(),
-        command: form.command.trim(),
-        args,
-        enabled: form.enabled,
-        timeoutMs
-      });
-      setSnapshot(next);
+      if (editingMcpId) {
+        const next = await api.updateMcpServer(editingMcpId, built.value);
+        setSnapshot(next);
+        toast("MCP 服务已更新");
+      } else {
+        const next = await api.createMcpServer({
+          ...built.value,
+          ...(form.id.trim() === "" ? {} : { id: form.id.trim() })
+        });
+        setSnapshot(next);
+        toast("MCP 服务已添加");
+      }
+      setEditingMcpId(null);
       setForm(EMPTY_MCP);
       setFormError(null);
-      toast("MCP 服务已添加");
     } catch (saveError) {
       setFormError(describeError(saveError));
     } finally {
@@ -1702,74 +1852,126 @@ function ExtensionSection({ workspaceId }: { workspaceId?: string }) {
       )}
 
       <h4>MCP 服务</h4>
+      <p className="settings-note">
+        安全提示：MCP 不是安全沙箱。所有 MCP 工具（含宣称只读的工具）以及 resource_read、prompt_get
+        均固定为 L2
+        风险并需审批，返回内容一律作为不可信外部数据处理，不会自动注入系统提示词或提升权限。
+      </p>
       {snapshot.mcpServers.length === 0 ? (
-        <p className="settings-note">尚未配置 MCP 服务。可添加本地 stdio MCP server。</p>
+        <p className="settings-note">
+          尚未配置 MCP 服务。可添加本地 stdio 或远程 Streamable HTTP / SSE MCP server。
+        </p>
       ) : (
         <ul className="config-list">
-          {snapshot.mcpServers.map((server) => (
-            <li key={server.id} className="config-item">
-              <div>
-                <strong>{server.name}</strong> <span className="chip">{server.id}</span>
-                <span className="chip">{MCP_STATUS_LABELS[server.status]}</span>
-                {server.serverInfo ? (
-                  <span className="chip">
-                    {server.serverInfo.name} {server.serverInfo.version}
-                  </span>
-                ) : null}
-                <div className="model-meta">
-                  {server.command} {server.args.join(" ")} · 超时 {server.timeoutMs} ms
+          {snapshot.mcpServers.map((server) => {
+            const transport = server.transport ?? "stdio";
+            return (
+              <li key={server.id} className="config-item">
+                <div>
+                  <strong>{server.name}</strong> <span className="chip">{server.id}</span>
+                  <span className="chip">{MCP_STATUS_LABELS[server.status]}</span>
+                  <span className="chip">{transport}</span>
+                  <span className="chip">认证 {server.auth?.type ?? "none"}</span>
+                  {(server.auth?.type ?? "none") !== "none" ? (
+                    <span className="chip">
+                      {server.hasAuthToken ? "密钥已保存" : "未保存密钥"}
+                    </span>
+                  ) : null}
+                  {server.serverInfo ? (
+                    <span className="chip">
+                      {server.serverInfo.name} {server.serverInfo.version}
+                    </span>
+                  ) : null}
+                  <div className="model-meta">
+                    {transport === "stdio"
+                      ? `${server.command} ${server.args.join(" ")}`
+                      : (server.url ?? "")}{" "}
+                    · 超时 {server.timeoutMs} ms · 结果上限 {server.maxResultChars ?? 524288} 字符
+                  </div>
+                  <div className="model-meta">
+                    重连 {server.reconnectCount} 次 · 调用 {server.toolCallCount} 次 / 错误{" "}
+                    {server.toolErrorCount} 次
+                    {server.lastHealthCheckAt
+                      ? ` · 上次健康检查 ${new Date(server.lastHealthCheckAt).toLocaleTimeString()}`
+                      : ""}
+                  </div>
+                  {server.error ? <div className="form-error">{server.error}</div> : null}
+                  <div className="model-meta">
+                    工具：
+                    {server.tools.length > 0
+                      ? server.tools.map((tool) => `${tool.name} [${tool.riskLevel}]`).join(", ")
+                      : "无"}
+                  </div>
+                  <div className="model-meta">
+                    资源 {server.resources.length} 个 · 提示模板 {server.prompts.length} 个
+                  </div>
                 </div>
-                {server.error ? <div className="form-error">{server.error}</div> : null}
-                <div className="model-meta">
-                  工具：
-                  {server.tools.length > 0
-                    ? server.tools.map((tool) => `${tool.name} [${tool.riskLevel}]`).join(", ")
-                    : "无"}
-                </div>
-                <div className="model-meta">
-                  资源：
-                  {server.resources.length > 0
-                    ? server.resources
-                        .map((resource) => `${resource.name} (${resource.uri})`)
-                        .join(", ")
-                    : "无"}
-                </div>
-              </div>
-              <div className="config-inline">
-                <label className="checkbox">
-                  <input
-                    type="checkbox"
-                    checked={server.enabled}
+                <div className="config-inline">
+                  <label className="checkbox">
+                    <input
+                      type="checkbox"
+                      checked={server.enabled}
+                      disabled={busy === `mcp:${server.id}`}
+                      onChange={(event) => void toggleServer(server, event.target.checked)}
+                    />
+                    <span>启用</span>
+                  </label>
+                  <button
+                    type="button"
+                    className="button"
+                    disabled={busy === `mcp:${server.id}` || !server.enabled}
+                    onClick={() => void reconnectServer(server)}
+                  >
+                    重连
+                  </button>
+                  <button
+                    type="button"
+                    className="button"
+                    disabled={busy === `mcp:${server.id}` || !server.enabled}
+                    onClick={() => void healthServer(server)}
+                  >
+                    健康检查
+                  </button>
+                  <button
+                    type="button"
+                    className="button"
                     disabled={busy === `mcp:${server.id}`}
-                    onChange={(event) => void toggleServer(server, event.target.checked)}
-                  />
-                  <span>启用</span>
-                </label>
-                <button
-                  type="button"
-                  className="button button-danger"
-                  disabled={busy === `mcp:${server.id}`}
-                  onClick={() => void removeServer(server)}
-                >
-                  删除
-                </button>
-              </div>
-            </li>
-          ))}
+                    onClick={() => {
+                      setEditingMcpId(server.id);
+                      setForm(mcpFormFromView(server));
+                      setFormError(null);
+                    }}
+                  >
+                    编辑
+                  </button>
+                  <button
+                    type="button"
+                    className="button button-danger"
+                    disabled={busy === `mcp:${server.id}`}
+                    onClick={() => void removeServer(server)}
+                  >
+                    删除
+                  </button>
+                </div>
+              </li>
+            );
+          })}
         </ul>
       )}
 
-      <h4>添加 MCP 服务</h4>
+      <h4>{editingMcpId ? `编辑 MCP 服务（${editingMcpId}）` : "添加 MCP 服务"}</h4>
       <div className="config-form">
         <div className="field-row">
-          <label className="field">
-            <span>ID（可选，小写字母/数字/_/-）</span>
-            <input
-              value={form.id}
-              onChange={(event) => setForm({ ...form, id: event.target.value })}
-              placeholder="留空自动生成"
-            />
-          </label>
+          {!editingMcpId ? (
+            <label className="field">
+              <span>ID（可选，小写字母/数字/_/-）</span>
+              <input
+                value={form.id}
+                onChange={(event) => setForm({ ...form, id: event.target.value })}
+                placeholder="留空自动生成"
+              />
+            </label>
+          ) : null}
           <label className="field">
             <span>名称</span>
             <input
@@ -1778,29 +1980,162 @@ function ExtensionSection({ workspaceId }: { workspaceId?: string }) {
               placeholder="Local MCP"
             />
           </label>
+          <label className="field">
+            <span>传输方式</span>
+            <select
+              value={form.transport}
+              onChange={(event) =>
+                setForm({
+                  ...form,
+                  transport: event.target.value as McpForm["transport"],
+                  authType: event.target.value === "stdio" ? "none" : form.authType
+                })
+              }
+            >
+              <option value="stdio">stdio（本地子进程）</option>
+              <option value="streamable-http">Streamable HTTP（远程）</option>
+              <option value="sse">HTTP + SSE（旧版远程）</option>
+            </select>
+          </label>
         </div>
-        <label className="field">
-          <span>命令（不经过 Shell）</span>
-          <input
-            value={form.command}
-            onChange={(event) => setForm({ ...form, command: event.target.value })}
-            placeholder="node"
-          />
-        </label>
-        <label className="field">
-          <span>参数（JSON 字符串数组）</span>
-          <input
-            value={form.args}
-            onChange={(event) => setForm({ ...form, args: event.target.value })}
-            placeholder='["path/to/server.js"]'
-          />
-        </label>
+        {form.transport === "stdio" ? (
+          <>
+            <label className="field">
+              <span>命令（不经过 Shell）</span>
+              <input
+                value={form.command}
+                onChange={(event) => setForm({ ...form, command: event.target.value })}
+                placeholder="node"
+              />
+            </label>
+            <label className="field">
+              <span>参数（JSON 字符串数组）</span>
+              <input
+                value={form.args}
+                onChange={(event) => setForm({ ...form, args: event.target.value })}
+                placeholder='["path/to/server.js"]'
+              />
+            </label>
+          </>
+        ) : (
+          <>
+            <label className="field">
+              <span>远程 URL（非回环地址强制 https；内网地址默认拦截）</span>
+              <input
+                value={form.url}
+                onChange={(event) => setForm({ ...form, url: event.target.value })}
+                placeholder="https://mcp.example.com/mcp"
+              />
+            </label>
+            <div className="field-row">
+              <label className="field">
+                <span>认证方式</span>
+                <select
+                  value={form.authType}
+                  onChange={(event) =>
+                    setForm({
+                      ...form,
+                      authType: event.target.value as McpForm["authType"],
+                      clearAuthToken: false
+                    })
+                  }
+                >
+                  <option value="none">无认证</option>
+                  <option value="bearer">Bearer Token</option>
+                  <option value="oauth-client-credentials">OAuth Client Credentials</option>
+                </select>
+              </label>
+              {form.authType !== "none" ? (
+                <label className="field">
+                  <span>
+                    {form.authType === "bearer" ? "Bearer Token" : "Client Secret"}
+                    {editingMcpId
+                      ? "（留空保持不变，密钥存于本机 KeyStore）"
+                      : "（存于本机 KeyStore）"}
+                  </span>
+                  <input
+                    type="password"
+                    autoComplete="new-password"
+                    value={form.authToken}
+                    onChange={(event) =>
+                      setForm({ ...form, authToken: event.target.value, clearAuthToken: false })
+                    }
+                    placeholder="留空不修改"
+                  />
+                </label>
+              ) : null}
+            </div>
+            {form.authType === "oauth-client-credentials" ? (
+              <div className="field-row">
+                <label className="field">
+                  <span>Token URL</span>
+                  <input
+                    value={form.oauthTokenUrl}
+                    onChange={(event) => setForm({ ...form, oauthTokenUrl: event.target.value })}
+                    placeholder="https://auth.example.com/oauth/token"
+                  />
+                </label>
+                <label className="field">
+                  <span>Client ID</span>
+                  <input
+                    value={form.oauthClientId}
+                    onChange={(event) => setForm({ ...form, oauthClientId: event.target.value })}
+                  />
+                </label>
+                <label className="field">
+                  <span>Scope（可选）</span>
+                  <input
+                    value={form.oauthScope}
+                    onChange={(event) => setForm({ ...form, oauthScope: event.target.value })}
+                  />
+                </label>
+              </div>
+            ) : null}
+            {form.authType !== "none" ? (
+              <label className="checkbox">
+                <input
+                  type="checkbox"
+                  checked={form.clearAuthToken}
+                  onChange={(event) =>
+                    setForm({ ...form, clearAuthToken: event.target.checked, authToken: "" })
+                  }
+                />
+                <span>保存时清除已存密钥（Token / Secret）</span>
+              </label>
+            ) : null}
+            <div className="field-row">
+              <label className="field">
+                <span>允许的主机白名单（逗号分隔，支持 *.example.com，可选）</span>
+                <input
+                  value={form.allowedHosts}
+                  onChange={(event) => setForm({ ...form, allowedHosts: event.target.value })}
+                  placeholder="mcp.example.com, *.trusted.example.com"
+                />
+              </label>
+              <label className="checkbox">
+                <input
+                  type="checkbox"
+                  checked={form.allowPrivate}
+                  onChange={(event) => setForm({ ...form, allowPrivate: event.target.checked })}
+                />
+                <span>允许内网私网 IP（元数据/链路本地地址仍禁止）</span>
+              </label>
+            </div>
+          </>
+        )}
         <div className="field-row">
           <label className="field">
             <span>工具超时（毫秒）</span>
             <input
               value={form.timeoutMs}
               onChange={(event) => setForm({ ...form, timeoutMs: event.target.value })}
+            />
+          </label>
+          <label className="field">
+            <span>单次结果字符上限</span>
+            <input
+              value={form.maxResultChars}
+              onChange={(event) => setForm({ ...form, maxResultChars: event.target.value })}
             />
           </label>
           <label className="checkbox">
@@ -1818,10 +2153,23 @@ function ExtensionSection({ workspaceId }: { workspaceId?: string }) {
             type="button"
             className="button button-primary"
             disabled={saving}
-            onClick={() => void addServer()}
+            onClick={() => void saveServer()}
           >
-            {saving ? "保存中…" : "添加 MCP 服务"}
+            {saving ? "保存中…" : editingMcpId ? "保存修改" : "添加 MCP 服务"}
           </button>
+          {editingMcpId ? (
+            <button
+              type="button"
+              className="button"
+              onClick={() => {
+                setEditingMcpId(null);
+                setForm(EMPTY_MCP);
+                setFormError(null);
+              }}
+            >
+              取消编辑
+            </button>
+          ) : null}
         </div>
       </div>
     </div>

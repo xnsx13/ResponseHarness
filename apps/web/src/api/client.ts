@@ -347,6 +347,14 @@ export const api = {
   deleteMcpServer: (id: string): Promise<ExtensionSnapshot> =>
     request<ExtensionSnapshot>(`/api/v1/extensions/mcp/${encodeURIComponent(id)}`, {
       method: "DELETE"
+    }),
+  reconnectMcpServer: (id: string): Promise<ExtensionSnapshot> =>
+    request<ExtensionSnapshot>(`/api/v1/extensions/mcp/${encodeURIComponent(id)}/reconnect`, {
+      method: "POST"
+    }),
+  checkMcpServerHealth: (id: string): Promise<ExtensionSnapshot> =>
+    request<ExtensionSnapshot>(`/api/v1/extensions/mcp/${encodeURIComponent(id)}/health`, {
+      method: "POST"
     })
 };
 

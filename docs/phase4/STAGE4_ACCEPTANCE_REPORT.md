@@ -109,3 +109,9 @@
 ## 7. 结论与请求
 
 Stage 4 四项必交付与 Anthropic Agent Engineering 参考在 Stage 4 范围内的增补（AR3/AR4 工具元数据/目录检索/可选动态发现）已全部实现并通过本地验证与参考增补提交 Windows CI。当前状态 `ACCEPTANCE_READY`。请负责人验收 PR #6 并明确授权合并；获授权前保持 PR OPEN，不自动合并，不启动 Stage 5。
+
+## 8. 合并与验收补记（2026-12-26）
+
+- PR #6 已由负责人验收并明确授权，于 2026-12-25T16:09:14Z 以普通 Merge Commit `e2b4d12ace73af1b69e4f151e4021e9ee4c4d25b` 合并至 `main`（合并前 PR Head `37ae7192453bc93438ff85250bc3399f1fd630b1`）。
+- 合并后 `main` Windows CI run `51812200743`：**success**。
+- 负责人明确指令：“确认 Stage 4 验收通过，开始 Stage 5”。Stage 4 状态更新为 **ACCEPTED**。
