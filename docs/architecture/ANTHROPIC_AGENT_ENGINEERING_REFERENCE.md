@@ -3,7 +3,7 @@
 - 项目：Response Harness（https://github.com/xnsx13/ResponseHarness）
 - 文档性质：**正式架构与开发验收标准**，不是阅读笔记或性能承诺书
 - 同步日期：2026-12-27（Stage 5 合并验收与 Stage 6 Workflow 分支同步）
-- 当前基线：`main@422a38576035bda19eed5c79ba1d12b68a694210`（Stage 1–5 均已合并验收，Stage 5 PR #7 Merge `422a385`，`main` Windows CI run `51974873665` success）；Stage 6 Workflow 工作流引擎位于独立分支 `feature/stage6-workflow-engine` / PR 验收阶段（未合并）
+- 当前基线：`main@422a38576035bda19eed5c79ba1d12b68a694210`（Stage 1–5 均已合并验收，Stage 5 PR #7 Merge `422a385`，`main` Windows CI run `51974873665` success）；Stage 6 Workflow 工作流引擎位于独立分支 `feature/stage6-workflow-engine` / PR #8 验收阶段（ACCEPTANCE_READY，未合并，Commit 1 `a074dfa9c3a51e0a967ec82fa839dd5d81dc4f23` 分支 Windows CI run `51982409800` success）
 - 参考总目录：<https://akillness.github.io/posts/anthropic-20-paper-ai-agent-engineering-textbook/>
 - 关联文档：[路线图](../MASTER_ROADMAP.md)、[需求矩阵](../MASTER_REQUIREMENTS_MATRIX.md)、[完成度跟踪器](../PROJECT_COMPLETION_TRACKER.md)、[ADR-0001 路线 B](../adr/ADR-0001-dsh-compatibility-route-b.md)
 
@@ -45,7 +45,7 @@
 | ---------------------------------------------------- | -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
 | Stage 4 Plugins 增强（PR #6 已合并 `e2b4d12`）       | AR3、AR4（工具元数据/示例/分类/命名空间、目录检索、可选动态发现）                      | 已合并验收；其余 AR 仅纳入计划                                                                                                             |
 | Stage 5 MCP 增强（PR #7 已合并 `422a385`，ACCEPTED） | AR3、AR4（MCP 工具元数据进入目录/动态发现）、AR7（不可信 MCP 输出边界）                | 已合并验收；MCP 仍不是沙箱；相关 AR 缺口保持 PARTIAL                                                                                       |
-| Stage 6 Workflow（PR 验收阶段，未合并）              | AR1（确定性 Workflow/Agent 分层与模式）、AR5（结构化阶段、完成条件、恢复/交接）        | 分支 `feature/stage6-workflow-engine` 实现执行器、五模式、检查点 v2、暂停/恢复/取消、预算与 UI，复用 A5 定义与 Stage 2 Runtime；待验收合并 |
+| Stage 6 Workflow（PR #8 验收阶段，未合并）           | AR1（确定性 Workflow/Agent 分层与模式）、AR5（结构化阶段、完成条件、恢复/交接）        | 分支 `feature/stage6-workflow-engine` 实现执行器、五模式、检查点 v2、暂停/恢复/取消、预算与 UI，复用 A5 定义与 Stage 2 Runtime；待验收合并 |
 | Stage 7 Multi-Agent                                  | AR6（主 Agent 拆分/汇总、隔离子上下文、并行、冲突协调、预算）                          | 复用 Stage 6 事件与 Stage 2 审批                                                                                                           |
 | Stage 8 Memory                                       | AR2（上下文预算/压缩/摘要/来源与信任标记）、AR5（结构化会话交接）                      | 与 C21 Context Engine 合并设计，不重复造上下文层                                                                                           |
 | Stage 9 Sandbox                                      | AR7（文件系统/网络/秘密隔离、不可信输出与 Prompt Injection 边界）                      | 保留审批、风险与路径安全，不把审批弱化为沙箱替代品                                                                                         |
@@ -54,7 +54,7 @@
 
 ## 3. AR 需求矩阵（正式验收口径）
 
-状态只反映**当前代码事实**：Stage 4 已合并至 `main`（PR #6 Merge `e2b4d12`），Stage 5 MCP 增强已验收合并至 `main`（PR #7 Merge `422a385`），Stage 6 Workflow 工作流引擎位于独立分支 `feature/stage6-workflow-engine` 尚未合并，因此 AR1/AR5 按分支实现证据记为 PARTIAL（不计 DONE）；Stage 7–13 需求尚未开始或仅部分实现，按真实覆盖记 PARTIAL/MISSING。
+状态只反映**当前代码事实**：Stage 4 已合并至 `main`（PR #6 Merge `e2b4d12`），Stage 5 MCP 增强已验收合并至 `main`（PR #7 Merge `422a385`），Stage 6 Workflow 工作流引擎位于独立分支 `feature/stage6-workflow-engine`（PR #8 验收阶段 ACCEPTANCE_READY，未合并，Commit 1 `a074dfa9c3a51e0a967ec82fa839dd5d81dc4f23` 分支 Windows CI run `51982409800` success），因此 AR1/AR5 按分支实现证据记为 PARTIAL（不计 DONE）；Stage 7–13 需求尚未开始或仅部分实现，按真实覆盖记 PARTIAL/MISSING。
 
 | ID  | 正式要求                                                                                                                                                                                         | 来源主题   | 阶段                                            | 依赖                          | 当前状态    | 现有重叠与证据                                                                                                                                                                                                                                                                                                                                                               | 验收标准（摘要）                                                                                                                                                                                                   |
 | --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------- | ----------------------------------------------- | ----------------------------- | ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -144,7 +144,7 @@
 
 ### 6.3 Stage 6 Workflow 分支（`feature/stage6-workflow-engine`，未合并）
 
-Stage 6 分支按本参考 AR1/AR5 实现并验证：五种模式（chain/parallel/routing/orchestrator_workers/evaluator_optimizer）与确定性/Agent 分层，确定性步骤 0 次模型调用；模板（`{{input}}`/`{{feedback}}`/`{{steps.<id>.output}}`/`{{steps.<id>.status}}`）与路由条件校验；受控并行与依赖/环校验；失败策略 fail_fast/continue、步骤重试与超时、共享任务预算切片与 wall-clock deadline、取消传播；evaluator-optimizer 反馈循环与最大迭代；步骤级暂停/恢复/取消，检查点 v2 保存计划快照、步骤状态/用量、activeSteps Agent 快照与预算切片、循环/决策/账本，并与 Stage 2 检查点 v1 判别兼容；恢复不重复已完成步骤与模型/工具调用（测试覆盖步骤间暂停、工具边界暂停后跨重启恢复）；`workflow.*` 事件、决策记录、完成条件与汇总可重放；步骤工具复用统一 allowlist/风险/审批/动态发现，审批与工具记录按步骤命名空间隔离。Stage 6 分支未合并前 AR1/AR5 仍记 PARTIAL、不计 DONE；多 Agent 协作（AR6）与交接包/上下文压缩/不可逆操作账本（AR5 Stage 8）未越级实现。
+Stage 6 分支按本参考 AR1/AR5 实现并验证：五种模式（chain/parallel/routing/orchestrator_workers/evaluator_optimizer）与确定性/Agent 分层，确定性步骤 0 次模型调用；模板（`{{input}}`/`{{feedback}}`/`{{steps.<id>.output}}`/`{{steps.<id>.status}}`）与路由条件校验；受控并行与依赖/环校验；失败策略 fail_fast/continue、步骤重试与超时、共享任务预算切片与 wall-clock deadline、取消传播；evaluator-optimizer 反馈循环与最大迭代；步骤级暂停/恢复/取消，检查点 v2 保存计划快照、步骤状态/用量、activeSteps Agent 快照与预算切片、循环/决策/账本，并与 Stage 2 检查点 v1 判别兼容；恢复不重复已完成步骤与模型/工具调用（测试覆盖步骤间暂停、工具边界暂停后跨重启恢复）；`workflow.*` 事件、决策记录、完成条件与汇总可重放；步骤工具复用统一 allowlist/风险/审批/动态发现，审批与工具记录按步骤命名空间隔离。Stage 6 分支 PR #8 未合并前 AR1/AR5 仍记 PARTIAL、不计 DONE；多 Agent 协作（AR6）与交接包/上下文压缩/不可逆操作账本（AR5 Stage 8）未越级实现。
 
 ## 7. 维护规则
 

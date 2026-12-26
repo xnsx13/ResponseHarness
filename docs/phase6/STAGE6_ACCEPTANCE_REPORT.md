@@ -2,27 +2,27 @@
 
 - 日期：2026-12-27
 - 分支：`feature/stage6-workflow-engine`（基线 `main@422a385`，Stage 5 PR #7 已合并验收）
-- 状态：**IN_PROGRESS**（本地全部检查通过；PR 待创建，分支 Windows CI 待触发；未合并，等待负责人验收与明确授权）
-- PR：待创建（目标 `main`；创建后保持 OPEN，绝不自动合并）
+- 状态：**ACCEPTANCE_READY**（本地全部检查通过；PR #8 已创建并保持 OPEN，实现提交 Commit 1 `a074dfa9c3a51e0a967ec82fa839dd5d81dc4f23` 分支 Windows CI run `51982409800` success；未合并，等待负责人验收与明确合并授权）
+- PR：[#8](https://github.com/xnsx13/ResponseHarness/pull/8)（目标 `main`，状态 OPEN、`mergeable: MERGEABLE`；保持 OPEN，绝不自动合并）
 - 范围：Stage 6 Workflow 工作流引擎（不包含 Stage 7 多 Agent 协作）
 
 ## 1. 验收目标对照
 
-| 要求                                                 | 实现与证据                                                                                                                           | 结论                                      |
-| ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------- |
-| Workflow 执行器：按步骤/依赖执行                     | `workflow-runner.ts` DAG 调度；`workflow-stage6.test.ts` 用例 2/3/4/5/6                                                              | 已实现（本地通过）                        |
-| 串行/受控并行                                        | `maxConcurrency` + 批次共享调度/预算切片；用例 3（maxConcurrency=2、聚合步骤）                                                       | 已实现（本地通过）                        |
-| 失败策略                                             | `fail_fast` 中止依赖；`continue` + `requiredSteps` 完成条件与 `workflow_completion_failed`；用例 9/10                                | 已实现（本地通过）                        |
-| 重试/超时                                            | 步骤 `maxRetries`/`timeoutMs`、任务级 wall-clock；用例 8/11                                                                          | 已实现（本地通过）                        |
-| 暂停/恢复/取消与恢复语义                             | 步骤间与工具边界暂停、检查点 v2、跨重启恢复不重复调用、并行取消传播、暂停态取消；用例 15/16/17                                       | 已实现（本地通过）                        |
-| 事件协议扩展且兼容可重放                             | `workflow.*` 事件类型 + `buildTaskDetail` 折叠；用例 2 重放一致断言；SSE 类型同步                                                    | 已实现（本地通过）                        |
-| 配置中心与 UI：运行态/完成度/错误/历史               | `WorkflowRunPanel`、任务卡片、`ConfigurationCenter` 表单与历史运行、Composer 选择器；API 运行历史用例 2/14                           | 已实现（本地通过，无浏览器 E2E）          |
-| 保留 Stage 1 定义校验                                | `packages/core/src/workflow.ts` 兼容默认与校验；用例 1；既有配置/定义测试无回归                                                      | 已实现（本地通过）                        |
-| 不引入多 Agent 协作                                  | 未新增 AgentRegistry/Orchestrator/Planner；Stage 7–13 文档保持 NOT_STARTED                                                           | 遵守                                      |
-| AR1：五模式与分层复用                                | chain / parallel / routing / orchestrator_workers / evaluator_optimizer；确定性步骤零模型调用；Agent 步骤复用单 Agent 能力；用例 2–7 | 已实现（本地通过，矩阵记 PARTIAL 待合并） |
-| AR5：结构化阶段/完成条件/中断恢复/审计               | 阶段事件、步骤与完成决策、v2 检查点、恢复幂等、共享 ledger、事件审计；用例 8–17、18                                                  | 已实现（本地通过，矩阵保留 PARTIAL）      |
-| 工程验收：测试、重放、预算/权限不绕过                | 18 项新测试；全量 324 项无回归；预算/allowlist/审批场景用例 12/13                                                                    | 本地通过；Windows CI 待跑                 |
-| 产品验收：多步骤任务 + 每步状态 + 暂停/恢复/取消审查 | API 集成 + UI 面板/控制路径；无浏览器自动化 E2E（如实列限制）                                                                        | 本地实现通过；待人工/CI 验收              |
+| 要求                                                 | 实现与证据                                                                                                                           | 结论                                                |
+| ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------- |
+| Workflow 执行器：按步骤/依赖执行                     | `workflow-runner.ts` DAG 调度；`workflow-stage6.test.ts` 用例 2/3/4/5/6                                                              | 已实现（本地通过）                                  |
+| 串行/受控并行                                        | `maxConcurrency` + 批次共享调度/预算切片；用例 3（maxConcurrency=2、聚合步骤）                                                       | 已实现（本地通过）                                  |
+| 失败策略                                             | `fail_fast` 中止依赖；`continue` + `requiredSteps` 完成条件与 `workflow_completion_failed`；用例 9/10                                | 已实现（本地通过）                                  |
+| 重试/超时                                            | 步骤 `maxRetries`/`timeoutMs`、任务级 wall-clock；用例 8/11                                                                          | 已实现（本地通过）                                  |
+| 暂停/恢复/取消与恢复语义                             | 步骤间与工具边界暂停、检查点 v2、跨重启恢复不重复调用、并行取消传播、暂停态取消；用例 15/16/17                                       | 已实现（本地通过）                                  |
+| 事件协议扩展且兼容可重放                             | `workflow.*` 事件类型 + `buildTaskDetail` 折叠；用例 2 重放一致断言；SSE 类型同步                                                    | 已实现（本地通过）                                  |
+| 配置中心与 UI：运行态/完成度/错误/历史               | `WorkflowRunPanel`、任务卡片、`ConfigurationCenter` 表单与历史运行、Composer 选择器；API 运行历史用例 2/14                           | 已实现（本地通过，无浏览器 E2E）                    |
+| 保留 Stage 1 定义校验                                | `packages/core/src/workflow.ts` 兼容默认与校验；用例 1；既有配置/定义测试无回归                                                      | 已实现（本地通过）                                  |
+| 不引入多 Agent 协作                                  | 未新增 AgentRegistry/Orchestrator/Planner；Stage 7–13 文档保持 NOT_STARTED                                                           | 遵守                                                |
+| AR1：五模式与分层复用                                | chain / parallel / routing / orchestrator_workers / evaluator_optimizer；确定性步骤零模型调用；Agent 步骤复用单 Agent 能力；用例 2–7 | 已实现（本地通过，矩阵记 PARTIAL 待合并）           |
+| AR5：结构化阶段/完成条件/中断恢复/审计               | 阶段事件、步骤与完成决策、v2 检查点、恢复幂等、共享 ledger、事件审计；用例 8–17、18                                                  | 已实现（本地通过，矩阵保留 PARTIAL）                |
+| 工程验收：测试、重放、预算/权限不绕过                | 18 项新测试；全量 324 项无回归；预算/allowlist/审批场景用例 12/13                                                                    | 本地通过；分支 Windows CI run `51982409800` success |
+| 产品验收：多步骤任务 + 每步状态 + 暂停/恢复/取消审查 | API 集成 + UI 面板/控制路径；无浏览器自动化 E2E（如实列限制）                                                                        | 本地实现通过；待人工/CI 验收                        |
 
 ## 2. 本地验证结果
 
@@ -80,8 +80,8 @@
 
 ## 6. 分支 Windows CI 与 PR 证据（提交后补全）
 
-- Stage 6 Commit 1（IN_PROGRESS）：待创建；PR：待创建；分支 Windows CI run：待触发。
-- Stage 6 Commit 2（ACCEPTANCE_READY，仅文档）：待创建；分支 Windows CI run：待触发。
+- Stage 6 Commit 1（IN_PROGRESS）：`a074dfa9c3a51e0a967ec82fa839dd5d81dc4f23`；PR #8 OPEN、MERGEABLE；分支 Windows CI run [51982409800](https://github.com/xnsx13/ResponseHarness/actions/runs/51982409800) **success**（全部步骤通过）。
+- Stage 6 Commit 2（ACCEPTANCE_READY，仅文档）：最终文档提交 Head 与对应 Windows CI run 按阶段验收规则以 `workflow_dispatch` 在本提交上重新触发并核对 `headSha`，精确 SHA 与 run ID 记录于 PR #8 描述与负责人验收汇报中。
 - 触发方式：`gh workflow run "Windows build" -R xnsx13/ResponseHarness --ref feature/stage6-workflow-engine`，并按 `headSha` 核对精确提交。
 
 ## 7. 已知限制
@@ -93,4 +93,4 @@
 
 ## 8. 验收结论与请求
 
-Stage 6 计划内的 Workflow 执行器、五模式、失败策略/重试/超时、共享预算、权限审批复用、事件与检查点 v2、暂停/恢复/取消、配置中心与 UI 运行态/历史均已实现并通过本地全量检查与 18 项新测试。提交负责人验收；**只有在负责人明确验收并授权合并后**才可合并 PR 至 `main`。合并前 Stage 7–13 保持 `NOT_STARTED`，不自动进入下一阶段。
+Stage 6 计划内的 Workflow 执行器、五模式、失败策略/重试/超时、共享预算、权限审批复用、事件与检查点 v2、暂停/恢复/取消、配置中心与 UI 运行态/历史均已实现并通过本地全量检查与 18 项新测试。实现提交 Commit 1 `a074dfa9c3a51e0a967ec82fa839dd5d81dc4f23` 已在分支 Windows CI run `51982409800` 全步骤通过，PR #8 提交负责人验收；**只有在负责人明确验收并授权合并后**才可合并 PR 至 `main`。合并前 Stage 7–13 保持 `NOT_STARTED`，不自动进入下一阶段。

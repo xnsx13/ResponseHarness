@@ -3,7 +3,7 @@
 - 日期：2026-12-27
 - 项目：Response Harness（https://github.com/xnsx13/ResponseHarness）
 - 分支：`feature/stage6-workflow-engine`（从 `main@422a38576035bda19eed5c79ba1d12b68a694210` 创建）
-- 当前状态：IN_PROGRESS（本地实现与全量验证通过；PR 待创建，分支 Windows CI 待触发；未合并，等待负责人验收与明确授权）
+- 当前状态：ACCEPTANCE_READY（PR #8 验收阶段，未合并；本地实现与全量验证通过，Commit 1 `a074dfa9c3a51e0a967ec82fa839dd5d81dc4f23` 分支 Windows CI run `51982409800` success；等待负责人验收与明确合并授权）
 - Stage 5 状态：ACCEPTED（PR #7 合并 `422a385`，父提交 `5a600c4` / `a959f6f`，2026-12-26T16:24:00Z，`main` Windows CI run `51974873665` success；负责人确认“确认 Stage 5 验收通过，开始 Stage 6”）
 
 ## 1. 本阶段完成内容
@@ -50,9 +50,10 @@
 ## 5. Git、PR 与 Windows CI 证据（提交后补全）
 
 - Stage 5 合并后 `main` 基线：`422a38576035bda19eed5c79ba1d12b68a694210`；`main` Windows CI run `51974873665` success。
+- Stage 6 PR：[#8](https://github.com/xnsx13/ResponseHarness/pull/8)（目标 `main`，状态 OPEN、`mergeable: MERGEABLE`）。
 - Stage 6 分支：`feature/stage6-workflow-engine`（未合并）。
-- Stage 6 Commit 1（IN_PROGRESS）：待创建；PR：待创建（目标 `main`，保持 OPEN）；分支 Windows CI run：待触发。
-- Stage 6 Commit 2（ACCEPTANCE_READY，仅文档）：待创建；分支 Windows CI run：待触发。
+- Stage 6 Commit 1（IN_PROGRESS）：`a074dfa9c3a51e0a967ec82fa839dd5d81dc4f23`；PR [#8](https://github.com/xnsx13/ResponseHarness/pull/8)（目标 `main`，状态 OPEN、`mergeable: MERGEABLE`）；分支 Windows CI run [51982409800](https://github.com/xnsx13/ResponseHarness/actions/runs/51982409800) **success**（全部步骤通过）。
+- Stage 6 Commit 2（ACCEPTANCE_READY，仅文档）：最终文档提交 Head 与对应 Windows CI run 按阶段验收规则以 `workflow_dispatch` 在本提交上重新触发并核对 `headSha`，精确 SHA 与 run ID 记录于 PR #8 描述与负责人验收汇报中。
 - 所有 CI 均以精确 `headSha` 核对并通过 `workflow_dispatch` 在分支触发。
 
 ## 6. 已知限制与未完成项
@@ -71,4 +72,4 @@
 
 ## 8. 下一步
 
-等待分支 Windows CI 在最终 Head 全绿并通过负责人验收；获得明确合并授权后再将 PR 合并至 `main`，确认 `main` CI，并等待“确认 Stage 6 验收通过，开始 Stage 7”后再启动 Stage 7。当前不自动合并、不进入下一阶段。
+实现提交 Commit 1 `a074dfa9c3a51e0a967ec82fa839dd5d81dc4f23` 已在分支 Windows CI run `51982409800` 全步骤通过，PR #8 等待负责人验收；获得明确合并授权后再将 PR 合并至 `main`，确认 `main` CI，并等待“确认 Stage 6 验收通过，开始 Stage 7”后再启动 Stage 7。当前不自动合并、不进入下一阶段。

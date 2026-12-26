@@ -2,7 +2,7 @@
 
 - 日期：2026-12-27
 - 分支：`feature/stage6-workflow-engine`（基线 `main@422a385`，未合并）
-- 状态：IN_PROGRESS（PR 验收阶段）
+- 状态：ACCEPTANCE_READY（PR #8 验收阶段，未合并；Commit 1 `a074dfa9c3a51e0a967ec82fa839dd5d81dc4f23` 分支 Windows CI run `51982409800` success）
 - 适用范围：Stage 6 计划内的确定性 Workflow 执行、事件与检查点扩展、配置中心与任务界面；不包含 Stage 7 多 Agent 协作。
 
 ## 1. 目标与边界
