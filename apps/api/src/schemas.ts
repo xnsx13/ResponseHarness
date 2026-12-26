@@ -37,6 +37,7 @@ export const createTaskSchema = z
     prompt: z.string().min(1).max(12_000),
     modelId: z.string().min(1).max(200).optional(),
     agentId: z.string().min(1).max(200).optional(),
+    workflowId: z.string().min(1).max(200).optional(),
     autoStart: z.boolean().optional(),
     options: z
       .object({

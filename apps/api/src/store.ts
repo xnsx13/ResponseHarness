@@ -90,6 +90,10 @@ export interface CreateTaskInput {
   agentId?: string | null;
   prompt: string;
   budget: AgentBudget;
+  taskKind?: "agent" | "workflow";
+  workflowId?: string | null;
+  workflowName?: string | null;
+  workflowVersion?: number | null;
 }
 
 /**
@@ -201,6 +205,10 @@ export class Store {
     };
     for (const task of this.data.tasks) {
       if (task.agentId === undefined) task.agentId = null;
+      if (task.taskKind === undefined) task.taskKind = "agent";
+      if (task.workflowId === undefined) task.workflowId = null;
+      if (task.workflowName === undefined) task.workflowName = null;
+      if (task.workflowVersion === undefined) task.workflowVersion = null;
       if (task.pauseRequested === undefined) task.pauseRequested = false;
       if (task.pausedAt === undefined) task.pausedAt = null;
       if (task.resumedAt === undefined) task.resumedAt = null;
@@ -288,6 +296,10 @@ export class Store {
       workspaceId: input.workspaceId,
       modelId: input.modelId,
       agentId: input.agentId ?? null,
+      taskKind: input.taskKind ?? "agent",
+      workflowId: input.workflowId ?? null,
+      workflowName: input.workflowName ?? null,
+      workflowVersion: input.workflowVersion ?? null,
       prompt: input.prompt,
       state: "queued",
       createdAt: now,
@@ -316,6 +328,18 @@ export class Store {
 
   listAllTasks(): TaskInfo[] {
     return [...this.data.tasks];
+  }
+
+  listWorkflowRuns(workflowId?: string): TaskInfo[] {
+    return this.data.tasks
+      .filter(
+        (task) =>
+          task.taskKind === "workflow" &&
+          task.workflowId !== null &&
+          task.workflowId !== undefined &&
+          (workflowId === undefined || task.workflowId === workflowId)
+      )
+      .sort((left, right) => right.createdAt - left.createdAt);
   }
 
   async updateTask(id: string, patch: Partial<TaskInfo>): Promise<TaskInfo | undefined> {

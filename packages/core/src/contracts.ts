@@ -10,6 +10,7 @@ import type {
   ToolPolicy
 } from "./types.js";
 import type { RuntimeProgress, TaskLogEntry, UsageStats } from "./runtime.js";
+import type { WorkflowRunInfo } from "./workflow.js";
 
 /* Workspaces and files */
 
@@ -119,6 +120,8 @@ export interface CreateTaskRequest {
   prompt: string;
   modelId?: string;
   agentId?: string;
+  /** When set, the task executes the configured workflow instead of a single Agent turn. */
+  workflowId?: string;
   options?: TaskOptions;
   /** Defaults to true. When false the task stays queued until POST /start. */
   autoStart?: boolean;
@@ -133,6 +136,11 @@ export interface TaskInfo {
   workspaceId: string;
   modelId: string | null;
   agentId: string | null;
+  /** "agent" (default for legacy records) or "workflow". */
+  taskKind?: "agent" | "workflow";
+  workflowId?: string | null;
+  workflowName?: string | null;
+  workflowVersion?: number | null;
   prompt: string;
   state: TaskState;
   createdAt: number;
@@ -188,6 +196,8 @@ export interface TaskDetail extends TaskInfo {
   toolCalls: number;
   modelRequests: number;
   durationMs: number | null;
+  /** Present for workflow tasks (folded from workflow.* events). */
+  workflow?: WorkflowRunInfo;
 }
 
 export interface SessionDetail extends SessionInfo {
@@ -215,7 +225,20 @@ export type TaskEventType =
   | "approval.resolved"
   | "file.changed"
   | "change.updated"
-  | "task.finished";
+  | "task.finished"
+  | "workflow.planned"
+  | "workflow.phase"
+  | "workflow.step.started"
+  | "workflow.step.completed"
+  | "workflow.step.failed"
+  | "workflow.step.retrying"
+  | "workflow.step.paused"
+  | "workflow.step.skipped"
+  | "workflow.step.cancelled"
+  | "workflow.decision"
+  | "workflow.loop.iteration"
+  | "workflow.summary"
+  | "workflow.finished";
 
 export interface TaskEvent {
   taskId: string;

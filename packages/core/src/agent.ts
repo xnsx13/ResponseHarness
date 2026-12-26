@@ -96,6 +96,11 @@ export interface AgentRunOptions {
   onBoundary?: (state: AgentCheckpointState) => Promise<void | "paused"> | void | "paused";
   /** Pause-aware wall-clock signal supplied by the runtime; defaults to AbortSignal.timeout. */
   deadlineSignal?: AbortSignal;
+  /**
+   * Workspace-relative paths already changed by earlier workflow steps. They
+   * seed the changed-file budget without appearing as new changes in this run.
+   */
+  priorChangedFiles?: readonly string[];
 }
 
 interface ToolCallOutcome {
@@ -282,6 +287,9 @@ export class Agent {
         changes.set(change.path, structuredClone(change));
         budget.changedFiles.add(change.path);
       }
+    }
+    if (options.priorChangedFiles) {
+      for (const changedPath of options.priorChangedFiles) budget.changedFiles.add(changedPath);
     }
 
     const elapsedMs = (): number => priorElapsedMs + Math.max(0, now() - runStartedAt);

@@ -15,6 +15,7 @@ import { Icon } from "./Icons";
 import { Markdown } from "./Markdown";
 import { StatusBadge } from "./StatusBadge";
 import { ToolCard } from "./ToolCard";
+import { WorkflowRunPanel } from "./WorkflowRunPanel";
 
 const PHASE_LABELS: Record<RuntimeProgress["phase"], string> = {
   queued: "排队中",
@@ -57,6 +58,12 @@ export function TaskItem({ task }: { task: TaskDetail }) {
         <header className="message-head">
           <StatusBadge status={uiStatusFor(task.state)} />
           <span className="message-status-text">{TASK_STATE_LABELS[task.state]}</span>
+          {task.taskKind === "workflow" ? (
+            <span className="chip">
+              工作流：{task.workflowName ?? task.workflowId ?? "未命名"}
+              {task.workflowVersion ? ` v${task.workflowVersion}` : ""}
+            </span>
+          ) : null}
           <time className="message-time">{formatClock(task.createdAt)}</time>
           {task.state === "running" ? (
             <button
@@ -108,6 +115,8 @@ export function TaskItem({ task }: { task: TaskDetail }) {
           </p>
         ) : null}
 
+        {task.workflow ? <WorkflowRunPanel workflow={task.workflow} /> : null}
+
         {task.parts.map((part) =>
           part.kind === "tool" ? (
             <ToolCard key={part.id} record={part.record} />
@@ -139,6 +148,10 @@ export function TaskItem({ task }: { task: TaskDetail }) {
               </span>
               <span>
                 第 {progress.currentStep}/{progress.maxSteps} 步 · {progress.toolCalls} 次工具调用
+                {progress.workflowStepIndex !== undefined &&
+                progress.workflowTotalSteps !== undefined
+                  ? ` · 工作流步骤 ${progress.workflowStepIndex}/${progress.workflowTotalSteps}`
+                  : ""}
               </span>
             </div>
             <div className="task-progress-track">

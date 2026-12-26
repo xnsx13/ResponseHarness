@@ -2,7 +2,7 @@
 
 - 日期：2026-12-26
 - 分支：`feature/stage5-mcp-enhancements`（基线 `main@e2b4d12`，Stage 4 PR #6 已合并验收）
-- 当前状态：**ACCEPTANCE_READY**（本地全部检查通过，实现提交分支 Windows CI 已通过；PR #7 保持 OPEN，等待负责人验收与明确授权合并）
+- 当前状态：**ACCEPTED**（负责人已确认验收并授权合并；PR #7 已合并至 `main`，Merge Commit `422a38576035bda19eed5c79ba1d12b68a694210`，`main` Windows CI run `51974873665` success；详见文末“验收与合并附记”）
 - 关联文档：`STAGE5_MCP_ARCHITECTURE.md`、`docs/adr/ADR-0002-mcp-remote-transport-network-policy.md`、`STAGE5_FINAL_REPORT.md`
 
 ## 1. 对照 `MASTER_ROADMAP.md` Stage 5 交付验收
@@ -72,4 +72,11 @@
 
 ## 7. 结论
 
-Stage 5 计划内功能均已在独立分支实现并通过本地全量测试与静态/构建检查；自审查发现的 5 项问题均已即时修复并验证。待分支 Windows CI 在最终 Head 通过并更新文档状态为 `ACCEPTANCE_READY` 后，提交负责人验收；只有在负责人明确授权合并后才可将 PR 合并至 `main`，随后等待 `main` CI 成功，绝不自动进入 Stage 6。
+Stage 5 计划内功能均已在独立分支实现并通过本地全量测试与静态/构建检查；自审查发现的 5 项问题均已即时修复并验证。分支 Windows CI 在实现提交通过，PR #7 提交负责人验收后，负责人确认“确认 Stage 5 验收通过，开始 Stage 6”并明确授权合并；随后以普通 Merge Commit `422a38576035bda19eed5c79ba1d12b68a694210` 合并至 `main`，`main` Windows CI run `51974873665` success。Stage 6 已按授权启动；Stage 7–13 仍未开始。
+
+## 验收与合并附记（2026-12-27，状态：ACCEPTED）
+
+- 负责人验收原话：“确认 Stage 5 验收通过，开始 Stage 6”。
+- 合并：PR #7（`feature/stage5-mcp-enhancements` → `main`，合并前 Head `a959f6f4f9a7776ae708b4387c1584484bec72bc`）经负责人明确授权，以普通 Merge Commit `422a38576035bda19eed5c79ba1d12b68a694210` 合并（2026-12-26T16:24:00Z；父提交 `5a600c4`、`a959f6f`）。
+- `main` 合并后 Windows CI：run `51974873665` **success**。
+- 本报告上方表格与结论中的 `ACCEPTANCE_READY`/OPEN 为验收阶段历史记录；当前最终状态为 **ACCEPTED**。Stage 6 已在独立分支 `feature/stage6-workflow-engine` 开展（未合并），Stage 7–13 保持 NOT_STARTED。

@@ -35,6 +35,7 @@ import type {
   UpsertModelRequest,
   WorkflowConfig,
   WorkflowConfigInput,
+  WorkflowRunSummary,
   WorkspaceInfo
 } from "@response-harness/core";
 
@@ -257,6 +258,10 @@ export const api = {
     }),
   deleteWorkflow: (id: string): Promise<void> =>
     request<void>(`/api/v1/config/workflows/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  workflowRuns: (id: string): Promise<{ runs: WorkflowRunSummary[] }> =>
+    request<{ runs: WorkflowRunSummary[] }>(
+      `/api/v1/config/workflows/${encodeURIComponent(id)}/runs`
+    ),
 
   extensions: (workspaceId?: string): Promise<ExtensionSnapshot> =>
     request<ExtensionSnapshot>(
@@ -377,6 +382,19 @@ const TASK_EVENT_TYPES: TaskEventType[] = [
   "approval.resolved",
   "file.changed",
   "change.updated",
+  "workflow.planned",
+  "workflow.phase",
+  "workflow.step.started",
+  "workflow.step.completed",
+  "workflow.step.failed",
+  "workflow.step.retrying",
+  "workflow.step.paused",
+  "workflow.step.skipped",
+  "workflow.step.cancelled",
+  "workflow.decision",
+  "workflow.loop.iteration",
+  "workflow.summary",
+  "workflow.finished",
   "task.finished"
 ];
 

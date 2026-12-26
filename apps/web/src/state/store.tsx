@@ -258,7 +258,7 @@ interface HarnessContextValue {
   activeSession: SessionInfo | null;
   runningTaskId: string | null;
   reload(): Promise<void>;
-  send(text: string): Promise<void>;
+  send(text: string, workflowId?: string): Promise<void>;
   stop(taskId?: string): Promise<void>;
   pauseTask(taskId: string): Promise<void>;
   resumeTask(taskId: string): Promise<void>;
@@ -391,7 +391,7 @@ export function HarnessProvider({ children }: { children: ReactNode }) {
   );
 
   const send = useCallback(
-    async (text: string) => {
+    async (text: string, workflowId?: string) => {
       const prompt = text.trim();
       const current = stateRef.current;
       if (!prompt || !current.workspaceId) return;
@@ -401,6 +401,7 @@ export function HarnessProvider({ children }: { children: ReactNode }) {
           prompt,
           ...(current.activeSessionId === null ? {} : { sessionId: current.activeSessionId }),
           ...(current.modelId === "" ? {} : { modelId: current.modelId }),
+          ...(workflowId === undefined || workflowId === "" ? {} : { workflowId }),
           ...(current.maxSteps === null ? {} : { options: { maxSteps: current.maxSteps } })
         });
         const sessions = await api.sessions();

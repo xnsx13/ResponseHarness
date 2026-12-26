@@ -1,4 +1,6 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
+import type { WorkflowConfig } from "@response-harness/core";
+import { api } from "../api/client";
 import { useHarness } from "../state/store";
 import { Icon } from "./Icons";
 
@@ -14,6 +16,28 @@ export function Composer({ draft, onDraftChange, running }: ComposerProps) {
   const { state, send, stop, setModel, setMaxSteps, setView } = useHarness();
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const serverMaxSteps = state.health?.limits.maxSteps ?? 8;
+  const [workflows, setWorkflows] = useState<WorkflowConfig[]>([]);
+  const [workflowId, setWorkflowId] = useState("");
+
+  useEffect(() => {
+    let cancelled = false;
+    void api
+      .config()
+      .then((snapshot) => {
+        if (cancelled) return;
+        const enabled = snapshot.workflows.filter((workflow) => workflow.enabled);
+        setWorkflows(enabled);
+        setWorkflowId((current) =>
+          current === "" || enabled.some((workflow) => workflow.id === current) ? current : ""
+        );
+      })
+      .catch(() => {
+        // Workflow selection is optional; single-agent tasks stay available.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     const element = textareaRef.current;
@@ -24,6 +48,7 @@ export function Composer({ draft, onDraftChange, running }: ComposerProps) {
 
   const enabledModels = state.models.filter((model) => model.enabled);
   const selectedModel = enabledModels.find((model) => model.id === state.modelId);
+  const selectedWorkflow = workflows.find((workflow) => workflow.id === workflowId);
   const canSend =
     draft.trim().length > 0 && state.workspaceId !== "" && enabledModels.length > 0 && !running;
 
@@ -31,7 +56,7 @@ export function Composer({ draft, onDraftChange, running }: ComposerProps) {
     if (!canSend) return;
     const value = draft;
     onDraftChange("");
-    void send(value);
+    void send(value, selectedWorkflow?.id);
   };
 
   const stepOptions = Array.from(
@@ -59,12 +84,21 @@ export function Composer({ draft, onDraftChange, running }: ComposerProps) {
           </button>
         </p>
       ) : null}
+      {selectedWorkflow ? (
+        <p className="composer-hint">
+          将按工作流「{selectedWorkflow.name}」执行，可查看每个步骤的状态、决策与汇总结果。
+        </p>
+      ) : null}
       <div className="composer-box">
         <textarea
           ref={textareaRef}
           value={draft}
           rows={1}
-          placeholder="描述一个编程任务，例如：阅读工作区并说明入口文件"
+          placeholder={
+            selectedWorkflow
+              ? "输入工作流任务描述，例如：检查项目并总结需要修改的地方"
+              : "描述一个编程任务，例如：阅读工作区并说明入口文件"
+          }
           aria-label="任务描述"
           onChange={(event) => onDraftChange(event.target.value)}
           onKeyDown={(event) => {
@@ -94,6 +128,20 @@ export function Composer({ draft, onDraftChange, running }: ComposerProps) {
               )}
             </select>
           </label>
+
+          {workflows.length > 0 ? (
+            <label className="select">
+              <span className="select-label">工作流</span>
+              <select value={workflowId} onChange={(event) => setWorkflowId(event.target.value)}>
+                <option value="">单 Agent（默认）</option>
+                {workflows.map((workflow) => (
+                  <option key={workflow.id} value={workflow.id}>
+                    {workflow.name} · v{workflow.version}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : null}
 
           <label className="select">
             <span className="select-label">最大步数</span>

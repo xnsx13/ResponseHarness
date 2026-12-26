@@ -6,6 +6,12 @@ import type {
   TokenUsage,
   ToolCallRecord
 } from "./types.js";
+import type {
+  WorkflowDecisionRecord,
+  WorkflowRunPlan,
+  WorkflowStepBudgetAllocation,
+  WorkflowStepCheckpointState
+} from "./workflow.js";
 
 /** Approximate, monotonic task progress derived from budget usage (not a percentage of unknown work). */
 export interface RuntimeProgress {
@@ -17,6 +23,10 @@ export interface RuntimeProgress {
   modelRequests: number;
   message?: string;
   updatedAt: number;
+  /** Completed/settled workflow steps so far (workflow tasks only). */
+  workflowStepIndex?: number;
+  workflowTotalSteps?: number;
+  workflowStepId?: string;
 }
 
 export interface TaskLogEntry {
@@ -71,6 +81,65 @@ export interface TaskCheckpoint {
   progress: RuntimeProgress;
   usage: UsageStats;
 }
+
+export interface WorkflowLoopState {
+  optimizerStepId: string;
+  evaluatorStepId: string;
+  iteration: number;
+  maxIterations: number;
+  passContains: string;
+  feedback: string;
+  passed: boolean | null;
+  /** Scheduler position inside the current loop iteration. */
+  phase: "optimizer" | "evaluator" | "done";
+  lastOptimizerOutput?: string;
+  lastEvaluatorOutput?: string;
+}
+
+export interface WorkflowActiveStepState {
+  stepId: string;
+  attempt: number;
+  iteration?: number;
+  agent: AgentCheckpointState;
+  allocation: WorkflowStepBudgetAllocation;
+}
+
+/** Consumed workflow budget across completed steps (active step usage is accounted on completion). */
+export interface WorkflowLedgerState {
+  steps: number;
+  toolCalls: number;
+  modelRequests: number;
+  inputTokens: number;
+  outputTokens: number;
+  totalTokens: number;
+  changedFiles: string[];
+}
+
+/** Durable workflow execution state saved when a workflow task pauses at a safe boundary. */
+export interface WorkflowCheckpointState {
+  plan: WorkflowRunPlan;
+  steps: Record<string, WorkflowStepCheckpointState>;
+  loop?: WorkflowLoopState;
+  activeSteps: WorkflowActiveStepState[];
+  decisions: WorkflowDecisionRecord[];
+  ledger: WorkflowLedgerState;
+  /** Active execution time accumulated before the pause (paused time excluded). */
+  elapsedMs: number;
+  completionSatisfied: boolean | null;
+}
+
+export interface WorkflowTaskCheckpoint {
+  version: 2;
+  taskId: string;
+  savedAt: number;
+  state: "paused";
+  kind: "workflow";
+  workflow: WorkflowCheckpointState;
+  progress: RuntimeProgress;
+  usage: UsageStats;
+}
+
+export type AnyTaskCheckpoint = TaskCheckpoint | WorkflowTaskCheckpoint;
 
 export type AgentBoundaryHook = (
   state: AgentCheckpointState,

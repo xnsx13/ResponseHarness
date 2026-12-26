@@ -15,12 +15,15 @@ import {
   validatePromptTemplate,
   validateWorkflowDefinition,
   workflowConfigInputSchema,
+  effectiveWorkflowSettings,
+  normalizeWorkflowStep,
   type AgentConfig,
   type AgentConfigInput,
   type ConfigSection,
   type ConfigSnapshot,
   type ConfigValidationIssue,
   type ConfigValidationResult,
+  type EffectiveWorkflowSettings,
   type PromptConfig,
   type PromptConfigInput,
   type PromptVariable,
@@ -587,22 +590,89 @@ export class ConfigService {
 
   /* Workflows */
 
-  private workflowIssues(input: WorkflowConfigInput): ConfigValidationIssue[] {
+  private normalizeSteps(input: WorkflowConfigInput): WorkflowStep[] {
+    return input.steps.map((step) =>
+      normalizeWorkflowStep({
+        ...(step as Omit<WorkflowStep, "dependsOn">),
+        dependsOn: [...new Set(step.dependsOn ?? [])]
+      })
+    );
+  }
+
+  private buildWorkflowCandidate(
+    input: WorkflowConfigInput,
+    existing?: WorkflowConfig
+  ): {
+    steps: WorkflowStep[];
+    mode: EffectiveWorkflowSettings["mode"];
+    failurePolicy: EffectiveWorkflowSettings["failurePolicy"];
+    maxConcurrency: number;
+    requiredSteps: string[] | null;
+    loop: EffectiveWorkflowSettings["loop"];
+  } {
+    const mode = input.mode ?? existing?.mode ?? "chain";
+    const loopInput =
+      input.loop !== undefined
+        ? input.loop
+        : input.mode === undefined || input.mode === "evaluator_optimizer"
+          ? existing?.loop
+          : undefined;
+    const settings = effectiveWorkflowSettings({
+      mode,
+      failurePolicy: input.failurePolicy ?? existing?.failurePolicy,
+      maxConcurrency:
+        input.maxConcurrency === undefined ? existing?.maxConcurrency : input.maxConcurrency,
+      requiredSteps:
+        input.requiredSteps === undefined
+          ? existing?.requiredSteps
+          : input.requiredSteps === null
+            ? null
+            : [...input.requiredSteps],
+      loop: loopInput
+    });
+    return {
+      steps: this.normalizeSteps(input),
+      mode: settings.mode,
+      failurePolicy: settings.failurePolicy,
+      maxConcurrency: settings.maxConcurrency,
+      requiredSteps: settings.requiredSteps,
+      loop: settings.loop
+    };
+  }
+
+  private workflowIssues(candidate: {
+    steps: WorkflowStep[];
+    mode?: EffectiveWorkflowSettings["mode"];
+    failurePolicy?: EffectiveWorkflowSettings["failurePolicy"];
+    maxConcurrency?: number;
+    requiredSteps?: string[] | null;
+    loop?: EffectiveWorkflowSettings["loop"];
+  }): ConfigValidationIssue[] {
     const agentIds = new Set(this.store.listAgents().map((agent) => agent.id));
     const promptIds = new Set(this.store.listPrompts().map((prompt) => prompt.id));
-    const steps: WorkflowStep[] = input.steps.map((step) => ({
-      id: step.id,
-      name: step.name,
-      ...(step.description === undefined ? {} : { description: step.description }),
-      ...(step.agentId === undefined ? {} : { agentId: step.agentId }),
-      ...(step.promptId === undefined ? {} : { promptId: step.promptId }),
-      dependsOn: step.dependsOn ?? []
-    }));
-    return validateWorkflowDefinition({ steps }, { agentIds, promptIds });
+    const modelIds = new Set(this.store.listModelConfigs().map((model) => model.id));
+    return validateWorkflowDefinition(
+      {
+        steps: candidate.steps,
+        ...(candidate.mode === undefined ? {} : { mode: candidate.mode }),
+        ...(candidate.failurePolicy === undefined
+          ? {}
+          : { failurePolicy: candidate.failurePolicy }),
+        ...(candidate.maxConcurrency === undefined
+          ? {}
+          : { maxConcurrency: candidate.maxConcurrency }),
+        ...(candidate.requiredSteps === null || candidate.requiredSteps === undefined
+          ? {}
+          : { requiredSteps: candidate.requiredSteps }),
+        ...(candidate.loop === null || candidate.loop === undefined ? {} : { loop: candidate.loop })
+      },
+      { agentIds, promptIds, modelIds }
+    );
   }
 
   async createWorkflow(input: WorkflowConfigInput): Promise<WorkflowConfig> {
-    const issues = this.workflowIssues(input);
+    const candidate = this.buildWorkflowCandidate(input);
+    const issues = this.workflowIssues(candidate);
     if (issues.length > 0) throw configError("Workflow validation failed.", issues);
     const now = Date.now();
     return this.store.addWorkflow({
@@ -611,7 +681,12 @@ export class ConfigService {
       description: input.description?.trim() ?? "",
       version: input.version ?? 1,
       enabled: input.enabled ?? true,
-      steps: this.normalizeSteps(input),
+      steps: candidate.steps,
+      mode: candidate.mode,
+      failurePolicy: candidate.failurePolicy,
+      maxConcurrency: candidate.maxConcurrency,
+      ...(candidate.requiredSteps === null ? {} : { requiredSteps: candidate.requiredSteps }),
+      ...(candidate.loop === null ? {} : { loop: candidate.loop }),
       createdAt: now,
       updatedAt: now
     });
@@ -620,7 +695,8 @@ export class ConfigService {
   async updateWorkflow(id: string, input: WorkflowConfigInput): Promise<WorkflowConfig> {
     const existing = this.store.getWorkflow(id);
     if (!existing) throw new HarnessError("not_found", "The workflow does not exist.");
-    const issues = this.workflowIssues(input);
+    const candidate = this.buildWorkflowCandidate(input, existing);
+    const issues = this.workflowIssues(candidate);
     if (issues.length > 0) throw configError("Workflow validation failed.", issues);
     const updated = await this.store.updateWorkflow(id, {
       ...existing,
@@ -628,27 +704,35 @@ export class ConfigService {
       description: input.description?.trim() ?? "",
       version: input.version ?? existing.version + 1,
       enabled: input.enabled ?? existing.enabled,
-      steps: this.normalizeSteps(input),
+      steps: candidate.steps,
+      mode: candidate.mode,
+      failurePolicy: candidate.failurePolicy,
+      maxConcurrency: candidate.maxConcurrency,
+      ...(candidate.requiredSteps === null
+        ? { requiredSteps: undefined }
+        : { requiredSteps: candidate.requiredSteps }),
+      ...(candidate.loop === null ? { loop: undefined } : { loop: candidate.loop }),
       updatedAt: Date.now()
     });
     if (!updated) throw new HarnessError("not_found", "The workflow does not exist.");
     return updated;
   }
 
-  private normalizeSteps(input: WorkflowConfigInput): WorkflowStep[] {
-    return input.steps.map((step) => ({
-      id: step.id,
-      name: step.name,
-      description: step.description?.trim() || undefined,
-      agentId: step.agentId ?? null,
-      promptId: step.promptId ?? null,
-      dependsOn: [...new Set(step.dependsOn ?? [])]
-    }));
-  }
-
   async removeWorkflow(id: string): Promise<void> {
     const removed = await this.store.removeWorkflow(id);
     if (!removed) throw new HarnessError("not_found", "The workflow does not exist.");
+  }
+
+  /** Resolves a workflow for task creation/execution; disabled workflows are rejected unless allowed. */
+  resolveWorkflow(workflowId: string, options: { allowDisabled?: boolean } = {}): WorkflowConfig {
+    const workflow = this.store.getWorkflow(workflowId);
+    if (!workflow) {
+      throw new HarnessError("not_found", `Workflow "${workflowId}" does not exist.`);
+    }
+    if (!workflow.enabled && !options.allowDisabled) {
+      throw new HarnessError("config_unavailable", `Workflow "${workflow.name}" is disabled.`);
+    }
+    return workflow;
   }
 
   /* Validation */
@@ -680,7 +764,7 @@ export class ConfigService {
           ...parsed.error.issues.map((item) => issue(item.path.join(".") || "(root)", item.message))
         );
       } else {
-        issues.push(...this.workflowIssues(parsed.data));
+        issues.push(...this.workflowIssues(this.buildWorkflowCandidate(parsed.data)));
       }
     } else {
       const withName =
@@ -701,7 +785,7 @@ export class ConfigService {
 
   /* Task resolution */
 
-  resolveAgent(agentId?: string | null): ResolvedAgent {
+  private resolveAgentRecord(agentId?: string | null): AgentConfig {
     const agents = this.store.listAgents();
     const agent = agentId
       ? this.store.getAgent(agentId)
@@ -716,6 +800,11 @@ export class ConfigService {
     if (!agent.enabled) {
       throw new HarnessError("config_unavailable", `Agent "${agent.name}" is disabled.`);
     }
+    return agent;
+  }
+
+  resolveAgent(agentId?: string | null): ResolvedAgent {
+    const agent = this.resolveAgentRecord(agentId);
     const prompts = this.store.listPrompts();
     const prompt = agent.promptId
       ? this.store.getPrompt(agent.promptId)
@@ -728,6 +817,28 @@ export class ConfigService {
       throw new HarnessError("config_unavailable", `Prompt "${prompt.name}" is disabled.`);
     }
     return { agent, prompt };
+  }
+
+  /** Resolves the agent/prompt used by one workflow step, honoring step overrides. */
+  resolveStepAgent(
+    fallbackAgentId: string | null | undefined,
+    step: { agentId?: string | null; promptId?: string | null }
+  ): ResolvedAgent {
+    if (step.promptId) {
+      const agent = this.resolveAgentRecord(step.agentId ?? fallbackAgentId);
+      const prompt = this.store.getPrompt(step.promptId);
+      if (!prompt) {
+        throw new HarnessError(
+          "config_unavailable",
+          `Workflow step references a missing prompt "${step.promptId}".`
+        );
+      }
+      if (!prompt.enabled) {
+        throw new HarnessError("config_unavailable", `Prompt "${prompt.name}" is disabled.`);
+      }
+      return { agent, prompt };
+    }
+    return this.resolveAgent(step.agentId ?? fallbackAgentId ?? undefined);
   }
 
   effectiveModelId(agentId: string | null | undefined, requested: string | null): string | null {

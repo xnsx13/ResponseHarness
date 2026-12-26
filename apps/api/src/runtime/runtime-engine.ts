@@ -1,6 +1,7 @@
 import {
   Agent,
   AgentPausedSignal,
+  buildWorkflowRunPlan,
   errorInfo,
   HarnessError,
   redactSecrets,
@@ -8,16 +9,19 @@ import {
   type AgentCheckpointState,
   type AgentEvent,
   type AgentResult,
+  type AnyTaskCheckpoint,
   type ApprovalDecision,
   type ApprovalValue,
   type ModelProvider,
   type RuntimeProgress,
-  type TaskCheckpoint,
   type TaskEventType,
+  type TaskCheckpoint,
   type TaskInfo,
   type TaskLogEntry,
   type TaskState,
-  type UsageStats
+  type UsageStats,
+  type WorkflowRunPlan,
+  type WorkflowTaskCheckpoint
 } from "@response-harness/core";
 import { createCommandTool, createGitTools, createWorkspaceTools } from "@response-harness/tools";
 import type { ConfigService } from "../config-service.js";
@@ -38,6 +42,7 @@ import {
   usageStatsFromState,
   type UsageModelInfo
 } from "./usage-tracker.js";
+import { WorkflowTaskExecutor, type WorkflowHost } from "./workflow-runner.js";
 
 export interface RuntimeEngineDeps {
   settings: ApiSettings;
@@ -337,10 +342,9 @@ export class RuntimeEngine {
           "The paused task has no checkpoint to resume from."
         );
       }
-      const remainingMs = Math.max(
-        1,
-        current.budget.maxWallClockMs - checkpoint.agent.activeElapsedMs
-      );
+      const priorElapsed =
+        checkpoint.version === 1 ? checkpoint.agent.activeElapsedMs : checkpoint.workflow.elapsedMs;
+      const remainingMs = Math.max(1, current.budget.maxWallClockMs - priorElapsed);
       const resumed = this.createEntry(remainingMs);
       resumed.lastProgress = { ...checkpoint.progress };
       this.launch(current, resumed, checkpoint);
@@ -498,7 +502,7 @@ export class RuntimeEngine {
     };
   }
 
-  private launch(task: TaskInfo, entry: ActiveTask, checkpoint?: TaskCheckpoint): void {
+  private launch(task: TaskInfo, entry: ActiveTask, checkpoint?: AnyTaskCheckpoint): void {
     this.active.set(task.id, entry);
     entry.done = this.runTask(task, entry, checkpoint).finally(() => {
       if (this.active.get(task.id) === entry) this.active.delete(task.id);
@@ -640,27 +644,48 @@ export class RuntimeEngine {
     });
   }
 
-  private handleAgentEvent(taskId: string, event: AgentEvent): void {
+  private handleAgentEvent(taskId: string, event: AgentEvent, stepId?: string): void {
+    // Workflow steps share one task event log; namespace per-step ids so tool
+    // records, messages and approvals never collide across steps.
+    const prefix = (id: string): string => (stepId === undefined ? id : `${stepId}:${id}`);
+    const extra = stepId === undefined ? {} : { stepId };
     switch (event.type) {
       case "message.delta":
-        this.fire(taskId, "message.delta", { messageId: event.messageId, delta: event.delta });
+        this.fire(taskId, "message.delta", {
+          messageId: prefix(event.messageId),
+          delta: event.delta,
+          ...extra
+        });
         break;
       case "message.completed":
-        this.fire(taskId, "message.completed", { messageId: event.messageId, text: event.text });
+        this.fire(taskId, "message.completed", {
+          messageId: prefix(event.messageId),
+          text: event.text,
+          ...extra
+        });
         break;
       case "tool.created":
-        this.fire(taskId, "tool.created", { record: event.record });
+        this.fire(taskId, "tool.created", {
+          record:
+            stepId === undefined ? event.record : { ...event.record, id: prefix(event.record.id) },
+          ...extra
+        });
         break;
       case "tool.updated":
-        this.fire(taskId, "tool.updated", { record: event.record });
+        this.fire(taskId, "tool.updated", {
+          record:
+            stepId === undefined ? event.record : { ...event.record, id: prefix(event.record.id) },
+          ...extra
+        });
         break;
       case "approval.requested":
         this.fire(taskId, "approval.requested", {
           approvalId: event.approvalId,
-          toolCallId: event.toolCallId,
+          toolCallId: prefix(event.toolCallId),
           toolName: event.toolName,
           riskLevel: event.riskLevel,
-          argsPreview: event.argsPreview
+          argsPreview: event.argsPreview,
+          ...extra
         });
         this.fireState(taskId, "waiting_approval");
         this.fireProgress(taskId, "waiting_approval", `Waiting for approval: ${event.toolName}`);
@@ -668,13 +693,14 @@ export class RuntimeEngine {
       case "approval.resolved":
         this.fire(taskId, "approval.resolved", {
           approvalId: event.approvalId,
-          value: event.value
+          value: event.value,
+          ...extra
         });
         this.fireState(taskId, "running");
         this.fireProgress(taskId, "model", "Approval resolved.");
         break;
       case "file.changed":
-        this.fire(taskId, "file.changed", { change: event.change });
+        this.fire(taskId, "file.changed", { change: event.change, ...extra });
         break;
     }
   }
@@ -751,8 +777,13 @@ export class RuntimeEngine {
   private async runTask(
     task: TaskInfo,
     entry: ActiveTask,
-    checkpoint?: TaskCheckpoint
+    checkpoint?: AnyTaskCheckpoint
   ): Promise<void> {
+    if (task.taskKind === "workflow") {
+      await this.runWorkflowTask(task, entry, checkpoint?.version === 2 ? checkpoint : undefined);
+      return;
+    }
+    const agentCheckpoint = checkpoint?.version === 1 ? checkpoint : undefined;
     const { settings, store, models, config, gitAvailable, extensions } = this.deps;
     let modelInfo: UsageModelInfo = {
       modelId: task.modelId,
@@ -762,11 +793,11 @@ export class RuntimeEngine {
     let pausedExit = false;
 
     try {
-      if (checkpoint) {
+      if (agentCheckpoint) {
         const now = Date.now();
         await this.setState(task.id, "running", { pauseRequested: false, resumedAt: now });
         const progress: RuntimeProgress = {
-          ...checkpoint.progress,
+          ...agentCheckpoint.progress,
           phase: "model",
           message: "Task resumed from checkpoint.",
           updatedAt: now
@@ -888,7 +919,7 @@ ${extensionPrompt}`;
         taskId: task.id,
         signal: entry.controller.signal,
         deadlineSignal: entry.deadline.signal,
-        initialState: checkpoint?.agent,
+        initialState: agentCheckpoint?.agent,
         onBoundary: (state) => this.onBoundary(task, entry, state),
         toolPolicy: store.settings.toolPolicy,
         autoApprovedTools: store.settings.autoApproved[task.workspaceId] ?? [],
@@ -953,6 +984,234 @@ ${extensionPrompt}`;
         entry.lastProgress?.currentStep
       ).catch(() => undefined);
       const failure = errorInfo(error, "internal");
+      await this.finish(task.id, {
+        status,
+        answer: "",
+        ...(cancelled
+          ? { stopReason: "Stopped: the task was cancelled." }
+          : { error: { code: failure.code, message: redactSecrets(failure.message) } }),
+        usage: ZERO_USAGE,
+        usageStats,
+        steps: 0,
+        toolCalls: 0,
+        modelRequests: 0,
+        durationMs: 0,
+        progress: finalProgress
+      });
+    } finally {
+      entry.resolveReady();
+      entry.deadline.dispose();
+      if (!entry.detached && !pausedExit) {
+        await this.checkpoints.remove(task.id).catch(() => undefined);
+      }
+    }
+  }
+
+  private async runWorkflowTask(
+    task: TaskInfo,
+    entry: ActiveTask,
+    checkpoint: WorkflowTaskCheckpoint | undefined
+  ): Promise<void> {
+    const { settings, store, models, config, gitAvailable, extensions } = this.deps;
+    let pausedExit = false;
+    try {
+      if (checkpoint) {
+        const now = Date.now();
+        await this.setState(task.id, "running", { pauseRequested: false, resumedAt: now });
+        const progress: RuntimeProgress = {
+          ...checkpoint.progress,
+          phase: "model",
+          message: "Workflow task resumed from checkpoint.",
+          updatedAt: now
+        };
+        entry.lastProgress = progress;
+        await this.record(task.id, "task.resumed", { progress, resumedAt: now });
+        await this.log(task.id, "info", "Workflow task resumed from checkpoint.");
+      } else {
+        await this.record(task.id, "task.started", {});
+        await store.updateTask(task.id, { startedAt: Date.now() });
+        await this.setState(task.id, "running");
+        entry.lastProgress = {
+          phase: "starting",
+          percent: 0,
+          currentStep: 0,
+          maxSteps: task.budget.maxSteps,
+          toolCalls: 0,
+          modelRequests: 0,
+          message: "Workflow task started.",
+          updatedAt: Date.now(),
+          workflowStepIndex: 0,
+          workflowTotalSteps: 0
+        };
+        await this.record(task.id, "task.progress", { progress: entry.lastProgress });
+        await this.log(task.id, "info", "Workflow task started.");
+      }
+      entry.resolveReady();
+
+      const workspace = workspacePath(settings.workspaceRoot, task.workspaceId);
+      await assertWorkspaceDirectory(workspace);
+      if (extensions) {
+        await extensions.refresh({ id: task.workspaceId, dir: workspace });
+      }
+
+      let plan: WorkflowRunPlan;
+      if (checkpoint) {
+        plan = checkpoint.workflow.plan;
+      } else {
+        if (!task.workflowId) {
+          throw new HarnessError("config_unavailable", "Workflow task is missing its workflow id.");
+        }
+        const workflow = config.resolveWorkflow(task.workflowId);
+        plan = buildWorkflowRunPlan(workflow);
+        await store.updateTask(task.id, {
+          workflowName: workflow.name,
+          workflowVersion: workflow.version
+        });
+        task = { ...task, workflowName: workflow.name, workflowVersion: workflow.version };
+      }
+
+      const host: WorkflowHost = {
+        task,
+        workspaceDir: workspace,
+        signal: entry.controller.signal,
+        deadlineSignal: entry.deadline.signal,
+        approve: (request) =>
+          new Promise<ApprovalDecision>((resolve) => {
+            entry.approvals.set(request.approvalId, resolve);
+          }),
+        onAgentEvent: (event, stepId) => this.handleAgentEvent(task.id, event, stepId),
+        record: (type, payload) => this.record(task.id, type, payload),
+        log: (level, message, step) => this.log(task.id, level, message, step),
+        setProgress: (progress) => {
+          entry.lastProgress = progress;
+          entry.lastProgressAt = progress.updatedAt;
+        },
+        isPauseRequested: () => entry.pauseRequested,
+        savePause: async (workflowState, progress, usage) => {
+          let paused = false;
+          await this.withTaskLock(task.id, async () => {
+            if (!entry.pauseRequested || entry.controller.signal.aborted) return;
+            const current = store.getTask(task.id);
+            if (
+              !current ||
+              TERMINAL_TASK_STATES.has(current.state) ||
+              this.terminalizing.has(task.id)
+            ) {
+              entry.pauseRequested = false;
+              return;
+            }
+            entry.pauseRequested = false;
+            const savedAt = Date.now();
+            const pausedProgress: RuntimeProgress = {
+              ...progress,
+              phase: "paused",
+              message: "Workflow paused at a safe boundary.",
+              updatedAt: savedAt
+            };
+            const workflowCheckpoint: WorkflowTaskCheckpoint = {
+              version: 2,
+              taskId: task.id,
+              savedAt,
+              state: "paused",
+              kind: "workflow",
+              workflow: workflowState,
+              progress: pausedProgress,
+              usage
+            };
+            await this.checkpoints.save(task.id, workflowCheckpoint);
+            entry.lastProgress = pausedProgress;
+            entry.lastProgressAt = savedAt;
+            await this.record(task.id, "task.checkpoint", {
+              savedAt,
+              kind: "workflow",
+              steps: usage.steps,
+              toolCalls: usage.toolCalls,
+              modelRequests: usage.modelRequests
+            });
+            await this.record(task.id, "task.state", { state: "paused" });
+            await this.record(task.id, "task.paused", { progress: pausedProgress, savedAt });
+            await this.log(task.id, "info", "Workflow paused and checkpoint saved.");
+            await store.updateTask(task.id, {
+              state: "paused",
+              pauseRequested: false,
+              pausedAt: savedAt
+            });
+            paused = true;
+          });
+          return paused;
+        },
+        autoApprovedTools: store.settings.autoApproved[task.workspaceId] ?? [],
+        onAutoApprove: (toolName) => {
+          void this.persistAutoApproval(task.workspaceId, toolName).catch((error: unknown) => {
+            console.error(`[harness] failed to persist auto approval for ${toolName}`, error);
+          });
+        }
+      };
+
+      entry.deadline.start();
+      const executor = new WorkflowTaskExecutor(
+        { settings, store, models, config, gitAvailable, extensions },
+        host,
+        plan
+      );
+      const outcome = await executor.execute(checkpoint);
+      if (entry.detached) return;
+      if (outcome.kind === "paused") {
+        pausedExit = true;
+        return;
+      }
+      entry.lastProgress = outcome.progress;
+      await this.log(
+        task.id,
+        outcome.status === "completed" ? "info" : "warn",
+        `Workflow finished with status "${outcome.status}".`
+      );
+      await this.record(task.id, "usage.updated", { usageStats: outcome.usageStats });
+      await this.finish(task.id, {
+        status: outcome.status,
+        answer: outcome.answer,
+        ...(outcome.stopReason === undefined ? {} : { stopReason: outcome.stopReason }),
+        ...(outcome.error === undefined ? {} : { error: outcome.error }),
+        usage: outcome.usage,
+        usageStats: outcome.usageStats,
+        steps: outcome.steps,
+        toolCalls: outcome.toolCalls,
+        modelRequests: outcome.modelRequests,
+        durationMs: outcome.durationMs,
+        progress: outcome.progress
+      });
+    } catch (error) {
+      entry.resolveReady();
+      if (entry.detached) return;
+      if (error instanceof AgentPausedSignal) {
+        pausedExit = true;
+        return;
+      }
+      const cancelled = entry.controller.signal.aborted;
+      const status: TaskState = cancelled ? "cancelled" : "failed";
+      const failure = errorInfo(error, "internal");
+      const finalProgress: RuntimeProgress = {
+        ...(entry.lastProgress ?? {
+          phase: "finalizing",
+          percent: 100,
+          currentStep: 0,
+          maxSteps: task.budget.maxSteps,
+          toolCalls: 0,
+          modelRequests: 0,
+          updatedAt: Date.now()
+        }),
+        phase: "finalizing",
+        percent: 100,
+        message: cancelled ? "Workflow cancelled." : "Workflow failed.",
+        updatedAt: Date.now()
+      };
+      entry.lastProgress = finalProgress;
+      await this.log(
+        task.id,
+        cancelled ? "warn" : "error",
+        cancelled ? "Workflow task cancelled." : `Workflow task failed: ${failure.message}`
+      ).catch(() => undefined);
+      const usageStats = emptyUsageStats();
       await this.finish(task.id, {
         status,
         answer: "",
