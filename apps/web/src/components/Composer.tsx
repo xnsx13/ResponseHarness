@@ -17,7 +17,7 @@ export function Composer({ draft, onDraftChange, running }: ComposerProps) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const serverMaxSteps = state.health?.limits.maxSteps ?? 8;
   const [workflows, setWorkflows] = useState<WorkflowConfig[]>([]);
-  const [workflowId, setWorkflowId] = useState("");
+  const [executionMode, setExecutionMode] = useState("");
 
   useEffect(() => {
     let cancelled = false;
@@ -27,8 +27,12 @@ export function Composer({ draft, onDraftChange, running }: ComposerProps) {
         if (cancelled) return;
         const enabled = snapshot.workflows.filter((workflow) => workflow.enabled);
         setWorkflows(enabled);
-        setWorkflowId((current) =>
-          current === "" || enabled.some((workflow) => workflow.id === current) ? current : ""
+        setExecutionMode((current) =>
+          current === "" ||
+          current === "__multi_agent__" ||
+          enabled.some((workflow) => workflow.id === current)
+            ? current
+            : ""
         );
       })
       .catch(() => {
@@ -48,7 +52,10 @@ export function Composer({ draft, onDraftChange, running }: ComposerProps) {
 
   const enabledModels = state.models.filter((model) => model.enabled);
   const selectedModel = enabledModels.find((model) => model.id === state.modelId);
-  const selectedWorkflow = workflows.find((workflow) => workflow.id === workflowId);
+  const multiAgentSelected = executionMode === "__multi_agent__";
+  const selectedWorkflow = multiAgentSelected
+    ? undefined
+    : workflows.find((workflow) => workflow.id === executionMode);
   const canSend =
     draft.trim().length > 0 && state.workspaceId !== "" && enabledModels.length > 0 && !running;
 
@@ -56,7 +63,11 @@ export function Composer({ draft, onDraftChange, running }: ComposerProps) {
     if (!canSend) return;
     const value = draft;
     onDraftChange("");
-    void send(value, selectedWorkflow?.id);
+    void send(
+      value,
+      selectedWorkflow?.id,
+      multiAgentSelected ? { requirePlanConfirmation: true } : undefined
+    );
   };
 
   const stepOptions = Array.from(
@@ -89,6 +100,12 @@ export function Composer({ draft, onDraftChange, running }: ComposerProps) {
           将按工作流「{selectedWorkflow.name}」执行，可查看每个步骤的状态、决策与汇总结果。
         </p>
       ) : null}
+      {multiAgentSelected ? (
+        <p className="composer-hint">
+          将以多智能体模式执行：先生成子任务计划并等待你确认（可修改或拒绝），子 Agent 在父 Agent
+          的工具、审批与预算边界内并行/串行执行，最后由主 Agent 汇总。
+        </p>
+      ) : null}
       <div className="composer-box">
         <textarea
           ref={textareaRef}
@@ -97,7 +114,9 @@ export function Composer({ draft, onDraftChange, running }: ComposerProps) {
           placeholder={
             selectedWorkflow
               ? "输入工作流任务描述，例如：检查项目并总结需要修改的地方"
-              : "描述一个编程任务，例如：阅读工作区并说明入口文件"
+              : multiAgentSelected
+                ? "输入需要拆解协作的任务，例如：并行分析模块结构并分别实现独立子模块"
+                : "描述一个编程任务，例如：阅读工作区并说明入口文件"
           }
           aria-label="任务描述"
           onChange={(event) => onDraftChange(event.target.value)}
@@ -129,19 +148,21 @@ export function Composer({ draft, onDraftChange, running }: ComposerProps) {
             </select>
           </label>
 
-          {workflows.length > 0 ? (
-            <label className="select">
-              <span className="select-label">工作流</span>
-              <select value={workflowId} onChange={(event) => setWorkflowId(event.target.value)}>
-                <option value="">单 Agent（默认）</option>
-                {workflows.map((workflow) => (
-                  <option key={workflow.id} value={workflow.id}>
-                    {workflow.name} · v{workflow.version}
-                  </option>
-                ))}
-              </select>
-            </label>
-          ) : null}
+          <label className="select">
+            <span className="select-label">执行方式</span>
+            <select
+              value={executionMode}
+              onChange={(event) => setExecutionMode(event.target.value)}
+            >
+              <option value="">单 Agent（默认）</option>
+              <option value="__multi_agent__">多智能体（确认计划后并行协作）</option>
+              {workflows.map((workflow) => (
+                <option key={workflow.id} value={workflow.id}>
+                  工作流：{workflow.name} · v{workflow.version}
+                </option>
+              ))}
+            </select>
+          </label>
 
           <label className="select">
             <span className="select-label">最大步数</span>

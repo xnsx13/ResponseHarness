@@ -1,3 +1,4 @@
+import type { MultiAgentTaskOptions } from "@response-harness/core";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import fs from "node:fs/promises";
@@ -90,7 +91,8 @@ export interface CreateTaskInput {
   agentId?: string | null;
   prompt: string;
   budget: AgentBudget;
-  taskKind?: "agent" | "workflow";
+  taskKind?: "agent" | "workflow" | "multi_agent";
+  multiAgentOptions?: MultiAgentTaskOptions;
   workflowId?: string | null;
   workflowName?: string | null;
   workflowVersion?: number | null;
@@ -297,6 +299,9 @@ export class Store {
       modelId: input.modelId,
       agentId: input.agentId ?? null,
       taskKind: input.taskKind ?? "agent",
+      ...(input.multiAgentOptions === undefined
+        ? {}
+        : { multiAgentOptions: input.multiAgentOptions }),
       workflowId: input.workflowId ?? null,
       workflowName: input.workflowName ?? null,
       workflowVersion: input.workflowVersion ?? null,

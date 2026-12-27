@@ -122,6 +122,8 @@ export interface CreateTaskRequest {
   agentId?: string;
   /** When set, the task executes the configured workflow instead of a single Agent turn. */
   workflowId?: string;
+  /** When set, the task runs the Stage 7 multi-agent planner/orchestrator instead of a single Agent. */
+  multiAgent?: import("./multi-agent.js").MultiAgentTaskOptions;
   options?: TaskOptions;
   /** Defaults to true. When false the task stays queued until POST /start. */
   autoStart?: boolean;
@@ -136,8 +138,9 @@ export interface TaskInfo {
   workspaceId: string;
   modelId: string | null;
   agentId: string | null;
-  /** "agent" (default for legacy records) or "workflow". */
-  taskKind?: "agent" | "workflow";
+  /** "agent" (default for legacy records), "workflow" or "multi_agent". */
+  taskKind?: "agent" | "workflow" | "multi_agent";
+  multiAgentOptions?: import("./multi-agent.js").MultiAgentTaskOptions;
   workflowId?: string | null;
   workflowName?: string | null;
   workflowVersion?: number | null;
@@ -198,6 +201,8 @@ export interface TaskDetail extends TaskInfo {
   durationMs: number | null;
   /** Present for workflow tasks (folded from workflow.* events). */
   workflow?: WorkflowRunInfo;
+  /** Present for multi-agent tasks (folded from plan/phase/agent/summary events). */
+  multiAgent?: import("./multi-agent.js").MultiAgentRunInfo;
 }
 
 export interface SessionDetail extends SessionInfo {
@@ -238,7 +243,22 @@ export type TaskEventType =
   | "workflow.decision"
   | "workflow.loop.iteration"
   | "workflow.summary"
-  | "workflow.finished";
+  | "workflow.finished"
+  | "plan.created"
+  | "plan.updated"
+  | "plan.approved"
+  | "plan.rejected"
+  | "phase.started"
+  | "phase.completed"
+  | "agent.spawned"
+  | "agent.started"
+  | "agent.completed"
+  | "agent.failed"
+  | "agent.cancelled"
+  | "agent.paused"
+  | "agent.skipped"
+  | "agent.conflict"
+  | "summary.completed";
 
 export interface TaskEvent {
   taskId: string;

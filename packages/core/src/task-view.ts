@@ -7,6 +7,15 @@ import type {
   TaskInfo,
   TaskPart
 } from "./contracts.js";
+import {
+  computeMultiAgentCompletion,
+  type MultiAgentConflictRecord,
+  type MultiAgentPhaseRunInfo,
+  type MultiAgentPlan,
+  type MultiAgentRunInfo,
+  type MultiAgentSubtaskState,
+  type MultiAgentSummaryInfo
+} from "./multi-agent.js";
 import type { RuntimeProgress, TaskLogEntry, UsageStats } from "./runtime.js";
 import type { ApprovalValue, FileChange, ToolErrorInfo, ToolCallRecord } from "./types.js";
 import type {
@@ -72,6 +81,7 @@ export function buildTaskDetail(task: TaskInfo, events: TaskEvent[]): TaskDetail
   let progress: RuntimeProgress | null = null;
   let usageStats: UsageStats | null = null;
   let workflow: WorkflowRunInfo | null = null;
+  let multiAgent: MultiAgentRunInfo | null = null;
 
   const upsertPart = (part: TaskPart): void => {
     const index = partIndex.get(part.id);
@@ -176,12 +186,14 @@ export function buildTaskDetail(task: TaskInfo, events: TaskEvent[]): TaskDetail
         const next = event.payload.progress as RuntimeProgress | undefined;
         if (next) progress = next;
         if (workflow) workflow.phase = "paused";
+        if (multiAgent) multiAgent.phase = "paused";
         break;
       }
       case "task.resumed": {
         const next = event.payload.progress as RuntimeProgress | undefined;
         if (next) progress = next;
         if (workflow && workflow.phase === "paused") workflow.phase = "running";
+        if (multiAgent && multiAgent.phase === "paused") multiAgent.phase = "executing";
         break;
       }
       case "usage.updated": {
@@ -430,6 +442,273 @@ export function buildTaskDetail(task: TaskInfo, events: TaskEvent[]): TaskDetail
               : "failed";
         break;
       }
+      case "plan.created": {
+        const payload = event.payload as {
+          plan: MultiAgentPlan;
+          conflicts?: MultiAgentConflictRecord[];
+          maxConcurrency?: number;
+        };
+        const plan = payload.plan;
+        const subtasks: Record<string, MultiAgentSubtaskState> = {};
+        for (const taskItem of plan.tasks) {
+          subtasks[taskItem.id] = { status: "pending", attempts: 0 };
+        }
+        multiAgent = {
+          phase: plan.status === "awaiting_confirmation" ? "confirming" : "executing",
+          maxConcurrency: payload.maxConcurrency ?? task.multiAgentOptions?.maxConcurrency ?? 3,
+          mode: plan.mode,
+          plan,
+          planConflicts: payload.conflicts ?? [],
+          planHistory: [
+            {
+              version: plan.version,
+              ts: event.ts,
+              reason: "初始计划生成",
+              source: "planner"
+            }
+          ],
+          runtimeConflicts: [],
+          subtasks,
+          agents: {},
+          phases: [],
+          completion: computeMultiAgentCompletion(subtasks)
+        };
+        break;
+      }
+      case "plan.updated": {
+        if (!multiAgent) break;
+        const payload = event.payload as {
+          plan: MultiAgentPlan;
+          conflicts?: MultiAgentConflictRecord[];
+          reason?: string;
+          source?: "planner" | "user" | "conflict";
+        };
+        const nextSubtasks: Record<string, MultiAgentSubtaskState> = {};
+        for (const item of payload.plan.tasks) {
+          nextSubtasks[item.id] = multiAgent.subtasks[item.id] ?? {
+            status: "pending",
+            attempts: 0
+          };
+        }
+        multiAgent.plan = payload.plan;
+        multiAgent.mode = payload.plan.mode;
+        multiAgent.subtasks = nextSubtasks;
+        if (payload.conflicts !== undefined) multiAgent.planConflicts = payload.conflicts;
+        multiAgent.planHistory.push({
+          version: payload.plan.version,
+          ts: event.ts,
+          reason: payload.reason ?? "计划已更新",
+          source: payload.source ?? "user"
+        });
+        multiAgent.completion = computeMultiAgentCompletion(nextSubtasks);
+        break;
+      }
+      case "plan.approved": {
+        if (multiAgent?.plan) multiAgent.plan.status = "approved";
+        break;
+      }
+      case "plan.rejected": {
+        if (multiAgent?.plan) multiAgent.plan.status = "rejected";
+        if (multiAgent) multiAgent.phase = "cancelled";
+        break;
+      }
+      case "phase.started": {
+        if (!multiAgent) break;
+        const payload = event.payload as {
+          phaseId: string;
+          name: string;
+          kind: MultiAgentPhaseRunInfo["kind"];
+        };
+        multiAgent.phases.push({
+          id: payload.phaseId,
+          name: payload.name,
+          kind: payload.kind,
+          status: "running",
+          startedAt: event.ts
+        });
+        if (multiAgent.phase !== "paused") {
+          multiAgent.phase =
+            payload.kind === "planning"
+              ? "planning"
+              : payload.kind === "confirmation"
+                ? "confirming"
+                : payload.kind === "execution"
+                  ? "executing"
+                  : "summarizing";
+        }
+        break;
+      }
+      case "phase.completed": {
+        if (!multiAgent) break;
+        const payload = event.payload as {
+          phaseId: string;
+          status: MultiAgentPhaseRunInfo["status"];
+        };
+        for (let index = multiAgent.phases.length - 1; index >= 0; index -= 1) {
+          const item = multiAgent.phases[index] as MultiAgentPhaseRunInfo;
+          if (item.id === payload.phaseId && item.status === "running") {
+            item.status = payload.status;
+            item.finishedAt = event.ts;
+            break;
+          }
+        }
+        break;
+      }
+      case "agent.spawned": {
+        if (!multiAgent) break;
+        const payload = event.payload as {
+          agentRunId: string;
+          subtaskId: string;
+          role: string;
+          modelId: string | null;
+          allowedTools: string[] | null;
+        };
+        const subtaskState = multiAgent.subtasks[payload.subtaskId] ?? {
+          status: "pending" as const,
+          attempts: 0
+        };
+        subtaskState.agentRunId = payload.agentRunId;
+        multiAgent.subtasks[payload.subtaskId] = subtaskState;
+        multiAgent.agents[payload.agentRunId] = {
+          agentRunId: payload.agentRunId,
+          subtaskId: payload.subtaskId,
+          role: payload.role,
+          modelId: payload.modelId,
+          allowedTools: payload.allowedTools,
+          status: subtaskState.status,
+          attempt: subtaskState.attempts
+        };
+        multiAgent.completion = computeMultiAgentCompletion(multiAgent.subtasks);
+        break;
+      }
+      case "agent.started": {
+        if (!multiAgent) break;
+        const payload = event.payload as { agentRunId: string; subtaskId: string; attempt: number };
+        const subtask = multiAgent.subtasks[payload.subtaskId];
+        if (subtask) {
+          subtask.status = "running";
+          subtask.attempts = Math.max(subtask.attempts, payload.attempt);
+          subtask.agentRunId = payload.agentRunId;
+          subtask.startedAt = subtask.startedAt ?? event.ts;
+        }
+        const agent = multiAgent.agents[payload.agentRunId];
+        if (agent) {
+          agent.status = "running";
+          agent.attempt = payload.attempt;
+          agent.startedAt = agent.startedAt ?? event.ts;
+        }
+        break;
+      }
+      case "agent.completed": {
+        if (!multiAgent) break;
+        const payload = event.payload as {
+          agentRunId: string;
+          subtaskId: string;
+          output: string;
+          changedFiles?: string[];
+          usage?: MultiAgentSubtaskState["usage"];
+          durationMs?: number;
+          modelId?: string | null;
+        };
+        const subtask = multiAgent.subtasks[payload.subtaskId];
+        if (subtask) {
+          subtask.status = "completed";
+          subtask.output = payload.output;
+          subtask.changedFiles = payload.changedFiles ?? [];
+          if (payload.usage) subtask.usage = payload.usage;
+          if (payload.durationMs !== undefined) subtask.durationMs = payload.durationMs;
+          if (payload.modelId !== undefined) subtask.modelId = payload.modelId;
+          subtask.finishedAt = event.ts;
+          delete subtask.error;
+        }
+        const agent = multiAgent.agents[payload.agentRunId];
+        if (agent) {
+          agent.status = "completed";
+          agent.finishedAt = event.ts;
+          if (payload.durationMs !== undefined) agent.durationMs = payload.durationMs;
+        }
+        multiAgent.completion = computeMultiAgentCompletion(multiAgent.subtasks);
+        break;
+      }
+      case "agent.failed": {
+        if (!multiAgent) break;
+        const payload = event.payload as {
+          agentRunId: string;
+          subtaskId: string;
+          error: { code: string; message: string };
+          durationMs?: number;
+        };
+        const subtask = multiAgent.subtasks[payload.subtaskId];
+        if (subtask) {
+          subtask.status = "failed";
+          subtask.error = payload.error;
+          if (payload.durationMs !== undefined) subtask.durationMs = payload.durationMs;
+          subtask.finishedAt = event.ts;
+        }
+        const agent = multiAgent.agents[payload.agentRunId];
+        if (agent) {
+          agent.status = "failed";
+          agent.finishedAt = event.ts;
+          if (payload.durationMs !== undefined) agent.durationMs = payload.durationMs;
+        }
+        multiAgent.completion = computeMultiAgentCompletion(multiAgent.subtasks);
+        break;
+      }
+      case "agent.cancelled": {
+        if (!multiAgent) break;
+        const payload = event.payload as {
+          agentRunId?: string;
+          subtaskId: string;
+          reason?: string;
+          status?: "cancelled" | "timed_out";
+        };
+        const subtask = multiAgent.subtasks[payload.subtaskId];
+        if (subtask && subtask.status !== "completed") {
+          subtask.status = payload.status === "timed_out" ? "failed" : "cancelled";
+          subtask.decision = payload.reason;
+          subtask.finishedAt = event.ts;
+        }
+        if (payload.agentRunId) {
+          const agent = multiAgent.agents[payload.agentRunId];
+          if (agent && agent.status !== "completed") {
+            agent.status = subtask?.status ?? "cancelled";
+            agent.finishedAt = event.ts;
+          }
+        }
+        multiAgent.completion = computeMultiAgentCompletion(multiAgent.subtasks);
+        break;
+      }
+      case "agent.paused": {
+        if (!multiAgent) break;
+        const payload = event.payload as { subtaskId: string };
+        const subtask = multiAgent.subtasks[payload.subtaskId];
+        if (subtask && subtask.status === "running") subtask.status = "paused";
+        break;
+      }
+      case "agent.skipped": {
+        if (!multiAgent) break;
+        const payload = event.payload as { subtaskId: string; reason?: string };
+        const subtask = multiAgent.subtasks[payload.subtaskId];
+        if (subtask && subtask.status === "pending") {
+          subtask.status = "skipped";
+          if (payload.reason !== undefined) subtask.decision = payload.reason;
+          subtask.finishedAt = event.ts;
+        }
+        multiAgent.completion = computeMultiAgentCompletion(multiAgent.subtasks);
+        break;
+      }
+      case "agent.conflict": {
+        if (!multiAgent) break;
+        const payload = event.payload as { conflict: MultiAgentConflictRecord };
+        if (payload.conflict) multiAgent.runtimeConflicts.push(payload.conflict);
+        break;
+      }
+      case "summary.completed": {
+        if (!multiAgent) break;
+        const payload = event.payload as { summary: MultiAgentSummaryInfo };
+        if (payload.summary) multiAgent.summary = payload.summary;
+        break;
+      }
       case "task.finished": {
         const payload = event.payload as {
           status?: string;
@@ -454,6 +733,23 @@ export function buildTaskDetail(task: TaskInfo, events: TaskEvent[]): TaskDetail
         modelRequests = payload.modelRequests ?? 0;
         durationMs = payload.durationMs ?? null;
         if (payload.answer) answer = payload.answer;
+        if (multiAgent) {
+          if (payload.status === "cancelled") {
+            multiAgent.phase = "cancelled";
+            for (const sub of Object.values(multiAgent.subtasks)) {
+              if (sub.status === "running" || sub.status === "paused") sub.status = "cancelled";
+              else if (sub.status === "pending") sub.status = "skipped";
+            }
+          } else if (payload.status === "completed") {
+            multiAgent.phase = "completed";
+          } else {
+            multiAgent.phase = "failed";
+            for (const sub of Object.values(multiAgent.subtasks)) {
+              if (sub.status === "running" || sub.status === "paused") sub.status = "failed";
+            }
+          }
+          multiAgent.completion = computeMultiAgentCompletion(multiAgent.subtasks);
+        }
         if (workflow && workflow.phase !== "completed" && workflow.phase !== "cancelled") {
           if (payload.status === "cancelled") {
             workflow.phase = "cancelled";
@@ -527,6 +823,7 @@ export function buildTaskDetail(task: TaskInfo, events: TaskEvent[]): TaskDetail
     toolCalls,
     modelRequests,
     durationMs,
-    ...(workflow === null ? {} : { workflow })
+    ...(workflow === null ? {} : { workflow }),
+    ...(multiAgent === null ? {} : { multiAgent })
   };
 }

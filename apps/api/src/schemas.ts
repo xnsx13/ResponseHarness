@@ -30,6 +30,53 @@ export const createSessionSchema = z
   })
   .strict();
 
+const roleDefinitionSchema = z
+  .object({
+    id: z.string().min(1).max(48),
+    name: z.string().min(1).max(80),
+    description: z.string().max(500),
+    systemPrompt: z.string().max(8_000),
+    allowedTools: z.array(z.string().min(1).max(100)).max(100).nullable(),
+    agentId: z.string().min(1).max(200).nullable().optional(),
+    modelId: z.string().min(1).max(200).nullable().optional(),
+    maxSteps: z.number().int().min(1).max(100).nullable().optional(),
+    maxToolCalls: z.number().int().min(1).max(500).nullable().optional()
+  })
+  .strict();
+
+export const plannedSubtaskInputSchema = z
+  .object({
+    id: z.string().min(1).max(64),
+    title: z.string().min(1).max(200),
+    description: z.string().max(4_000).optional(),
+    role: z.string().min(1).max(64),
+    dependsOn: z.array(z.string().min(1).max(64)).max(12).optional(),
+    targetFiles: z.array(z.string().min(1).max(500)).max(40).optional(),
+    maxSteps: z.number().int().min(1).max(100).optional(),
+    timeoutMs: z.number().int().min(1_000).max(3_600_000).optional()
+  })
+  .strict();
+
+export const multiAgentOptionsSchema = z
+  .object({
+    maxConcurrency: z.number().int().min(1).max(6).optional(),
+    requirePlanConfirmation: z.boolean().optional(),
+    mode: z.enum(["auto", "parallel", "serial"]).optional(),
+    planStrategy: z.enum(["deterministic", "model"]).optional(),
+    roles: z.array(roleDefinitionSchema).max(16).optional(),
+    subtasks: z.array(plannedSubtaskInputSchema).min(1).max(12).optional()
+  })
+  .strict();
+
+export const planDecisionSchema = z
+  .object({
+    action: z.enum(["approve", "update", "reject"]),
+    tasks: z.array(plannedSubtaskInputSchema).min(1).max(12).optional(),
+    summary: z.string().max(2_000).optional(),
+    reason: z.string().max(2_000).optional()
+  })
+  .strict();
+
 export const createTaskSchema = z
   .object({
     sessionId: z.string().min(1).max(100).optional(),
@@ -38,6 +85,7 @@ export const createTaskSchema = z
     modelId: z.string().min(1).max(200).optional(),
     agentId: z.string().min(1).max(200).optional(),
     workflowId: z.string().min(1).max(200).optional(),
+    multiAgent: multiAgentOptionsSchema.optional(),
     autoStart: z.boolean().optional(),
     options: z
       .object({

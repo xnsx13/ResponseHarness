@@ -20,6 +20,7 @@ import type {
   HealthInfo,
   ModelConfigInfo,
   ModelTestResult,
+  PlanDecision,
   PromptConfig,
   PromptConfigInput,
   ProviderDescriptor,
@@ -180,6 +181,14 @@ export const api = {
     request<TaskInfo>(`/api/v1/tasks/${encodeURIComponent(id)}/pause`, { method: "POST" }),
   resumeTask: (id: string): Promise<TaskInfo> =>
     request<TaskInfo>(`/api/v1/tasks/${encodeURIComponent(id)}/resume`, { method: "POST" }),
+  respondPlan: (
+    taskId: string,
+    body: PlanDecision
+  ): Promise<{ ok: true; plan: import("@response-harness/core").MultiAgentPlan }> =>
+    request<{ ok: true; plan: import("@response-harness/core").MultiAgentPlan }>(
+      `/api/v1/tasks/${encodeURIComponent(taskId)}/plan`,
+      json(body)
+    ),
   respondApproval: (
     taskId: string,
     approvalId: string,
@@ -395,6 +404,21 @@ const TASK_EVENT_TYPES: TaskEventType[] = [
   "workflow.loop.iteration",
   "workflow.summary",
   "workflow.finished",
+  "plan.created",
+  "plan.updated",
+  "plan.approved",
+  "plan.rejected",
+  "phase.started",
+  "phase.completed",
+  "agent.spawned",
+  "agent.started",
+  "agent.completed",
+  "agent.failed",
+  "agent.cancelled",
+  "agent.paused",
+  "agent.skipped",
+  "agent.conflict",
+  "summary.completed",
   "task.finished"
 ];
 

@@ -2,7 +2,7 @@
 
 - 日期：2026-12-27
 - 分支：`feature/stage6-workflow-engine`（基线 `main@422a385`，Stage 5 PR #7 已合并验收）
-- 状态：**ACCEPTANCE_READY**（本地全部检查通过；PR #8 已创建并保持 OPEN，实现提交 Commit 1 `a074dfa9c3a51e0a967ec82fa839dd5d81dc4f23` 分支 Windows CI run `51982409800` success；未合并，等待负责人验收与明确合并授权）
+- 状态：**ACCEPTED**（PR #8 已合并验收，Merge Commit `beb5e31b2a9071c83759f5f2bde05e3912d85f75`，`main` Windows CI run `52118004479` success；负责人确认“验收通过继续执行下一阶段”）
 - PR：[#8](https://github.com/xnsx13/ResponseHarness/pull/8)（目标 `main`，状态 OPEN、`mergeable: MERGEABLE`；保持 OPEN，绝不自动合并）
 - 范围：Stage 6 Workflow 工作流引擎（不包含 Stage 7 多 Agent 协作）
 
@@ -94,3 +94,10 @@
 ## 8. 验收结论与请求
 
 Stage 6 计划内的 Workflow 执行器、五模式、失败策略/重试/超时、共享预算、权限审批复用、事件与检查点 v2、暂停/恢复/取消、配置中心与 UI 运行态/历史均已实现并通过本地全量检查与 18 项新测试。实现提交 Commit 1 `a074dfa9c3a51e0a967ec82fa839dd5d81dc4f23` 已在分支 Windows CI run `51982409800` 全步骤通过，PR #8 提交负责人验收；**只有在负责人明确验收并授权合并后**才可合并 PR 至 `main`。合并前 Stage 7–13 保持 `NOT_STARTED`，不自动进入下一阶段。
+
+## 验收与合并附记（2026-12-27，状态：ACCEPTED）
+
+- 负责人先明确授权合并：“开始合并PR#8”；随后单独确认验收：“验收通过继续执行下一阶段”。
+- 合并：PR #8（`feature/stage6-workflow-engine` → `main`，合并前最终 Head `ba85000ebd509fb9ff51456fde105a954846faca`）经普通 Merge Commit `beb5e31b2a9071c83759f5f2bde05e3912d85f75` 合并至 `main`（`2026-12-27T13:48:22Z`，父提交 `422a38576035bda19eed5c79ba1d12b68a694210` 与 `ba85000ebd509fb9ff51456fde105a954846faca`）。
+- CI：合并前最终 Head `ba85000ebd509fb9ff51456fde105a954846faca` 的分支 Windows CI run `52117260395` success；`main` 合并后 Windows CI run [`52118004479`](https://github.com/xnsx13/ResponseHarness/actions/runs/52118004479) **success**。
+- 本报告上方的 `ACCEPTANCE_READY`/OPEN/未合并文字均为验收阶段历史记录；当前最终状态为 **ACCEPTED**。Stage 7 已按授权在独立分支 `feature/stage7-multi-agent` 开展（未合并），Stage 8–13 保持 NOT_STARTED。

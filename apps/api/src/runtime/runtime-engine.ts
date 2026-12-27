@@ -2,11 +2,16 @@ import {
   Agent,
   AgentPausedSignal,
   buildWorkflowRunPlan,
+  AgentOrchestrator,
   errorInfo,
   HarnessError,
   redactSecrets,
   ToolRegistry,
   type AgentCheckpointState,
+  type MultiAgentPlan,
+  type MultiAgentTaskCheckpoint,
+  type MultiAgentTaskOptions,
+  type PlanDecision,
   type AgentEvent,
   type AgentResult,
   type AnyTaskCheckpoint,
@@ -43,6 +48,7 @@ import {
   type UsageModelInfo
 } from "./usage-tracker.js";
 import { WorkflowTaskExecutor, type WorkflowHost } from "./workflow-runner.js";
+import { MultiAgentTaskExecutor, type MultiAgentHost } from "./multi-agent-runner.js";
 
 export interface RuntimeEngineDeps {
   settings: ApiSettings;
@@ -57,6 +63,9 @@ export interface RuntimeEngineDeps {
 interface ActiveTask {
   controller: AbortController;
   approvals: Map<string, (decision: ApprovalDecision) => void>;
+  planDecision: { resolve: (decision: PlanDecision) => void } | null;
+  bufferedPlanDecision: PlanDecision | null;
+  pendingPlan: MultiAgentPlan | null;
   done: Promise<void>;
   ready: Promise<void>;
   resolveReady: () => void;
@@ -343,7 +352,11 @@ export class RuntimeEngine {
         );
       }
       const priorElapsed =
-        checkpoint.version === 1 ? checkpoint.agent.activeElapsedMs : checkpoint.workflow.elapsedMs;
+        checkpoint.version === 1
+          ? checkpoint.agent.activeElapsedMs
+          : checkpoint.version === 2
+            ? checkpoint.workflow.elapsedMs
+            : checkpoint.multiAgent.elapsedMs;
       const remainingMs = Math.max(1, current.budget.maxWallClockMs - priorElapsed);
       const resumed = this.createEntry(remainingMs);
       resumed.lastProgress = { ...checkpoint.progress };
@@ -418,6 +431,62 @@ export class RuntimeEngine {
     return true;
   }
 
+  /** Confirms, edits or rejects a pending multi-agent plan. */
+  async respondPlan(
+    taskId: string,
+    decision: PlanDecision
+  ): Promise<{ ok: true; plan: MultiAgentPlan }> {
+    const task = this.requireTask(taskId);
+    if (task.taskKind !== "multi_agent") {
+      throw new HarnessError("task_invalid_state", "Only multi-agent tasks accept plan decisions.");
+    }
+    const entry = this.active.get(taskId);
+    const currentPlan = entry?.pendingPlan ?? null;
+    if (!entry || !currentPlan || task.state !== "waiting_approval" || entry.bufferedPlanDecision) {
+      throw new HarnessError("task_invalid_state", "No multi-agent plan is awaiting confirmation.");
+    }
+    if (decision.action === "update" && !decision.tasks) {
+      throw new HarnessError("invalid_request", "Plan update requires tasks.");
+    }
+    let nextPlan: MultiAgentPlan = currentPlan;
+    if ((decision.action === "update" || decision.action === "approve") && decision.tasks) {
+      const orchestrator = new AgentOrchestrator({
+        ...(task.multiAgentOptions?.maxConcurrency !== undefined
+          ? { maxConcurrency: task.multiAgentOptions.maxConcurrency }
+          : {}),
+        ...(task.multiAgentOptions?.mode !== undefined
+          ? { mode: task.multiAgentOptions.mode }
+          : {}),
+        ...(task.multiAgentOptions?.roles !== undefined
+          ? { roles: task.multiAgentOptions.roles }
+          : {})
+      });
+      const rebuilt = orchestrator.buildPlan({
+        goal: task.prompt,
+        tasks: decision.tasks,
+        summary: decision.summary ?? currentPlan.summary,
+        strategy: "user",
+        mode: task.multiAgentOptions?.mode ?? "auto",
+        version: currentPlan.version + 1,
+        previousCreatedAt: currentPlan.createdAt
+      });
+      nextPlan = {
+        ...rebuilt.plan,
+        status: decision.action === "approve" ? "approved" : "awaiting_confirmation"
+      };
+    } else if (decision.action === "approve") {
+      nextPlan = { ...currentPlan, status: "approved" };
+    } else if (decision.action === "reject") {
+      nextPlan = { ...currentPlan, status: "rejected" };
+    }
+    // Clear the slot synchronously so a double click cannot resolve the same wait twice.
+    const pending = entry.planDecision;
+    entry.planDecision = null;
+    if (pending) pending.resolve(decision);
+    else entry.bufferedPlanDecision = decision;
+    return { ok: true, plan: nextPlan };
+  }
+
   /** Stops every active task and waits for its event log to settle. Paused tasks keep their checkpoint. */
   async shutdown(): Promise<void> {
     const entries = [...this.active.entries()];
@@ -433,6 +502,8 @@ export class RuntimeEngine {
       entry.deadline.dispose();
       for (const resolve of [...entry.approvals.values()]) resolve({ value: "cancelled" });
       entry.approvals.clear();
+      entry.planDecision?.resolve({ action: "reject", reason: "cancelled" });
+      entry.planDecision = null;
     }
     await Promise.allSettled(entries.map(([, entry]) => entry.done));
   }
@@ -490,6 +561,9 @@ export class RuntimeEngine {
     return {
       controller: new AbortController(),
       approvals: new Map(),
+      planDecision: null,
+      bufferedPlanDecision: null,
+      pendingPlan: null,
       done: Promise.resolve(),
       ready,
       resolveReady,
@@ -509,6 +583,8 @@ export class RuntimeEngine {
       entry.deadline.dispose();
       for (const resolve of [...entry.approvals.values()]) resolve({ value: "cancelled" });
       entry.approvals.clear();
+      entry.planDecision?.resolve({ action: "reject", reason: "cancelled" });
+      entry.planDecision = null;
       entry.resolveReady();
     });
   }
@@ -519,6 +595,8 @@ export class RuntimeEngine {
     entry.controller.abort();
     for (const resolve of [...entry.approvals.values()]) resolve({ value: "cancelled" });
     entry.approvals.clear();
+    entry.planDecision?.resolve({ action: "reject", reason: "cancelled" });
+    entry.planDecision = null;
   }
 
   private record(
@@ -527,6 +605,16 @@ export class RuntimeEngine {
     payload: Record<string, unknown>
   ): Promise<void> {
     const { store, hub } = this.deps;
+    const entry = this.active.get(taskId);
+    if (entry) {
+      if (type === "plan.created" || type === "plan.updated") {
+        entry.pendingPlan = payload.plan as MultiAgentPlan;
+      } else if (type === "plan.approved" && entry.pendingPlan) {
+        entry.pendingPlan = { ...entry.pendingPlan, status: "approved" };
+      } else if (type === "plan.rejected") {
+        entry.pendingPlan = null;
+      }
+    }
     return store.appendEvent(taskId, type, payload).then((event) => {
       hub.publish(event);
     });
@@ -687,8 +775,11 @@ export class RuntimeEngine {
           argsPreview: event.argsPreview,
           ...extra
         });
-        this.fireState(taskId, "waiting_approval");
-        this.fireProgress(taskId, "waiting_approval", `Waiting for approval: ${event.toolName}`);
+        const currentBefore = this.deps.store.getTask(taskId)?.state;
+        if (currentBefore === "running" || currentBefore === "waiting_approval") {
+          this.fireState(taskId, "waiting_approval");
+          this.fireProgress(taskId, "waiting_approval", `Waiting for approval: ${event.toolName}`);
+        }
         break;
       case "approval.resolved":
         this.fire(taskId, "approval.resolved", {
@@ -696,8 +787,15 @@ export class RuntimeEngine {
           value: event.value,
           ...extra
         });
-        this.fireState(taskId, "running");
-        this.fireProgress(taskId, "model", "Approval resolved.");
+        // Multiple sub-agents may have parallel pending approvals; only return to
+        // running once none remain and the task is still in waiting_approval.
+        if (
+          (this.active.get(taskId)?.approvals.size ?? 0) === 0 &&
+          this.deps.store.getTask(taskId)?.state === "waiting_approval"
+        ) {
+          this.fireState(taskId, "running");
+          this.fireProgress(taskId, "model", "Approval resolved.");
+        }
         break;
       case "file.changed":
         this.fire(taskId, "file.changed", { change: event.change, ...extra });
@@ -781,6 +879,10 @@ export class RuntimeEngine {
   ): Promise<void> {
     if (task.taskKind === "workflow") {
       await this.runWorkflowTask(task, entry, checkpoint?.version === 2 ? checkpoint : undefined);
+      return;
+    }
+    if (task.taskKind === "multi_agent") {
+      await this.runMultiAgentTask(task, entry, checkpoint?.version === 3 ? checkpoint : undefined);
       return;
     }
     const agentCheckpoint = checkpoint?.version === 1 ? checkpoint : undefined;
@@ -1210,6 +1312,234 @@ ${extensionPrompt}`;
         task.id,
         cancelled ? "warn" : "error",
         cancelled ? "Workflow task cancelled." : `Workflow task failed: ${failure.message}`
+      ).catch(() => undefined);
+      const usageStats = emptyUsageStats();
+      await this.finish(task.id, {
+        status,
+        answer: "",
+        ...(cancelled
+          ? { stopReason: "Stopped: the task was cancelled." }
+          : { error: { code: failure.code, message: redactSecrets(failure.message) } }),
+        usage: ZERO_USAGE,
+        usageStats,
+        steps: 0,
+        toolCalls: 0,
+        modelRequests: 0,
+        durationMs: 0,
+        progress: finalProgress
+      });
+    } finally {
+      entry.resolveReady();
+      entry.deadline.dispose();
+      if (!entry.detached && !pausedExit) {
+        await this.checkpoints.remove(task.id).catch(() => undefined);
+      }
+    }
+  }
+
+  private async runMultiAgentTask(
+    task: TaskInfo,
+    entry: ActiveTask,
+    checkpoint: MultiAgentTaskCheckpoint | undefined
+  ): Promise<void> {
+    const { settings, store, models, config, gitAvailable, extensions } = this.deps;
+    let pausedExit = false;
+    try {
+      if (checkpoint) {
+        const now = Date.now();
+        await this.setState(task.id, "running", { pauseRequested: false, resumedAt: now });
+        const progress: RuntimeProgress = {
+          ...checkpoint.progress,
+          phase: "model",
+          message: "Multi-agent task resumed from checkpoint.",
+          updatedAt: now
+        };
+        entry.lastProgress = progress;
+        await this.record(task.id, "task.resumed", { progress, resumedAt: now });
+        await this.log(task.id, "info", "Multi-agent task resumed from checkpoint.");
+      } else {
+        await this.record(task.id, "task.started", {});
+        await store.updateTask(task.id, { startedAt: Date.now() });
+        await this.setState(task.id, "running");
+        entry.lastProgress = {
+          phase: "starting",
+          percent: 0,
+          currentStep: 0,
+          maxSteps: task.budget.maxSteps,
+          toolCalls: 0,
+          modelRequests: 0,
+          message: "Multi-agent task started.",
+          updatedAt: Date.now(),
+          subtasksCompleted: 0,
+          subtasksTotal: 0
+        };
+        await this.record(task.id, "task.progress", { progress: entry.lastProgress });
+        await this.log(task.id, "info", "Multi-agent task started.");
+      }
+      entry.resolveReady();
+
+      const workspace = workspacePath(settings.workspaceRoot, task.workspaceId);
+      await assertWorkspaceDirectory(workspace);
+      if (extensions) {
+        await extensions.refresh({ id: task.workspaceId, dir: workspace });
+      }
+
+      const multiAgentOptions: MultiAgentTaskOptions = task.multiAgentOptions ?? {};
+      const host: MultiAgentHost = {
+        task,
+        workspaceDir: workspace,
+        signal: entry.controller.signal,
+        deadlineSignal: entry.deadline.signal,
+        approve: (request) =>
+          new Promise<ApprovalDecision>((resolve) => {
+            entry.approvals.set(request.approvalId, resolve);
+          }),
+        waitForPlanDecision: () => {
+          if (entry.bufferedPlanDecision) {
+            const buffered = entry.bufferedPlanDecision;
+            entry.bufferedPlanDecision = null;
+            return Promise.resolve(buffered);
+          }
+          return new Promise<PlanDecision>((resolve) => {
+            if (entry.controller.signal.aborted) {
+              resolve({ action: "reject", reason: "cancelled" });
+              return;
+            }
+            entry.planDecision = { resolve };
+          });
+        },
+        onAgentEvent: (event, subtaskId) => this.handleAgentEvent(task.id, event, subtaskId),
+        record: (type, payload) => this.record(task.id, type, payload),
+        log: (level, message, step) => this.log(task.id, level, message, step),
+        setProgress: (progress) => {
+          entry.lastProgress = progress;
+          entry.lastProgressAt = progress.updatedAt;
+        },
+        isPauseRequested: () => entry.pauseRequested,
+        setTaskState: async (state) => {
+          if (entry.controller.signal.aborted || this.terminalizing.has(task.id)) return;
+          await this.setState(task.id, state);
+        },
+        savePause: async (multiAgentState, progress, usage) => {
+          let paused = false;
+          await this.withTaskLock(task.id, async () => {
+            if (!entry.pauseRequested || entry.controller.signal.aborted) return;
+            const current = store.getTask(task.id);
+            if (
+              !current ||
+              TERMINAL_TASK_STATES.has(current.state) ||
+              this.terminalizing.has(task.id)
+            ) {
+              entry.pauseRequested = false;
+              return;
+            }
+            entry.pauseRequested = false;
+            const savedAt = Date.now();
+            const pausedProgress: RuntimeProgress = {
+              ...progress,
+              phase: "paused",
+              message: "Multi-agent task paused at a safe boundary.",
+              updatedAt: savedAt
+            };
+            const multiAgentCheckpoint: MultiAgentTaskCheckpoint = {
+              version: 3,
+              taskId: task.id,
+              savedAt,
+              state: "paused",
+              kind: "multi_agent",
+              multiAgent: multiAgentState,
+              progress: pausedProgress,
+              usage
+            };
+            await this.checkpoints.save(task.id, multiAgentCheckpoint);
+            entry.lastProgress = pausedProgress;
+            entry.lastProgressAt = savedAt;
+            await this.record(task.id, "task.checkpoint", {
+              savedAt,
+              kind: "multi_agent",
+              steps: usage.steps,
+              toolCalls: usage.toolCalls,
+              modelRequests: usage.modelRequests
+            });
+            await this.record(task.id, "task.state", { state: "paused" });
+            await this.record(task.id, "task.paused", { progress: pausedProgress, savedAt });
+            await this.log(task.id, "info", "Multi-agent task paused and checkpoint saved.");
+            await store.updateTask(task.id, {
+              state: "paused",
+              pauseRequested: false,
+              pausedAt: savedAt
+            });
+            paused = true;
+          });
+          return paused;
+        },
+        autoApprovedTools: store.settings.autoApproved[task.workspaceId] ?? [],
+        onAutoApprove: (toolName) => {
+          void this.persistAutoApproval(task.workspaceId, toolName).catch((error: unknown) => {
+            console.error(`[harness] failed to persist auto approval for ${toolName}`, error);
+          });
+        }
+      };
+
+      entry.deadline.start();
+      const executor = new MultiAgentTaskExecutor(
+        { settings, store, models, config, gitAvailable, extensions },
+        host,
+        checkpoint?.multiAgent.plan ?? null,
+        multiAgentOptions
+      );
+      const outcome = await executor.execute(checkpoint);
+      if (entry.detached) return;
+      if (outcome.kind === "paused") {
+        pausedExit = true;
+        return;
+      }
+      entry.lastProgress = outcome.progress;
+      await this.log(
+        task.id,
+        outcome.status === "completed" ? "info" : "warn",
+        `Multi-agent task finished with status "${outcome.status}".`
+      );
+      await this.record(task.id, "usage.updated", { usageStats: outcome.usageStats });
+      await this.finish(task.id, {
+        status: outcome.status,
+        answer: outcome.answer,
+        ...(outcome.stopReason === undefined ? {} : { stopReason: outcome.stopReason }),
+        ...(outcome.error === undefined ? {} : { error: outcome.error }),
+        usage: outcome.usage,
+        usageStats: outcome.usageStats,
+        steps: outcome.steps,
+        toolCalls: outcome.toolCalls,
+        modelRequests: outcome.modelRequests,
+        durationMs: outcome.durationMs,
+        progress: outcome.progress
+      });
+    } catch (error) {
+      entry.resolveReady();
+      if (entry.detached) return;
+      const cancelled = entry.controller.signal.aborted;
+      const status: TaskState = cancelled ? "cancelled" : "failed";
+      const failure = errorInfo(error, "internal");
+      const finalProgress: RuntimeProgress = {
+        ...(entry.lastProgress ?? {
+          phase: "finalizing",
+          percent: 100,
+          currentStep: 0,
+          maxSteps: task.budget.maxSteps,
+          toolCalls: 0,
+          modelRequests: 0,
+          updatedAt: Date.now()
+        }),
+        phase: "finalizing",
+        percent: 100,
+        message: cancelled ? "Multi-agent task cancelled." : "Multi-agent task failed.",
+        updatedAt: Date.now()
+      };
+      entry.lastProgress = finalProgress;
+      await this.log(
+        task.id,
+        cancelled ? "warn" : "error",
+        cancelled ? "Multi-agent task cancelled." : `Multi-agent task failed: ${failure.message}`
       ).catch(() => undefined);
       const usageStats = emptyUsageStats();
       await this.finish(task.id, {
