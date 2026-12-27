@@ -64,7 +64,6 @@ interface ActiveTask {
   controller: AbortController;
   approvals: Map<string, (decision: ApprovalDecision) => void>;
   planDecision: { resolve: (decision: PlanDecision) => void } | null;
-  bufferedPlanDecision: PlanDecision | null;
   pendingPlan: MultiAgentPlan | null;
   done: Promise<void>;
   ready: Promise<void>;
@@ -442,7 +441,13 @@ export class RuntimeEngine {
     }
     const entry = this.active.get(taskId);
     const currentPlan = entry?.pendingPlan ?? null;
-    if (!entry || !currentPlan || task.state !== "waiting_approval" || entry.bufferedPlanDecision) {
+    if (
+      !entry ||
+      !currentPlan ||
+      currentPlan.status !== "awaiting_confirmation" ||
+      task.state !== "waiting_approval" ||
+      !entry.planDecision
+    ) {
       throw new HarnessError("task_invalid_state", "No multi-agent plan is awaiting confirmation.");
     }
     if (decision.action === "update" && !decision.tasks) {
@@ -465,8 +470,8 @@ export class RuntimeEngine {
         goal: task.prompt,
         tasks: decision.tasks,
         summary: decision.summary ?? currentPlan.summary,
-        strategy: "user",
-        mode: task.multiAgentOptions?.mode ?? "auto",
+        strategy: currentPlan.strategy,
+        mode: currentPlan.mode,
         version: currentPlan.version + 1,
         previousCreatedAt: currentPlan.createdAt
       });
@@ -482,8 +487,7 @@ export class RuntimeEngine {
     // Clear the slot synchronously so a double click cannot resolve the same wait twice.
     const pending = entry.planDecision;
     entry.planDecision = null;
-    if (pending) pending.resolve(decision);
-    else entry.bufferedPlanDecision = decision;
+    pending.resolve(decision);
     return { ok: true, plan: nextPlan };
   }
 
@@ -562,7 +566,6 @@ export class RuntimeEngine {
       controller: new AbortController(),
       approvals: new Map(),
       planDecision: null,
-      bufferedPlanDecision: null,
       pendingPlan: null,
       done: Promise.resolve(),
       ready,
@@ -609,9 +612,7 @@ export class RuntimeEngine {
     if (entry) {
       if (type === "plan.created" || type === "plan.updated") {
         entry.pendingPlan = payload.plan as MultiAgentPlan;
-      } else if (type === "plan.approved" && entry.pendingPlan) {
-        entry.pendingPlan = { ...entry.pendingPlan, status: "approved" };
-      } else if (type === "plan.rejected") {
+      } else if (type === "plan.approved" || type === "plan.rejected") {
         entry.pendingPlan = null;
       }
     }
@@ -1394,20 +1395,26 @@ ${extensionPrompt}`;
           new Promise<ApprovalDecision>((resolve) => {
             entry.approvals.set(request.approvalId, resolve);
           }),
-        waitForPlanDecision: () => {
-          if (entry.bufferedPlanDecision) {
-            const buffered = entry.bufferedPlanDecision;
-            entry.bufferedPlanDecision = null;
-            return Promise.resolve(buffered);
-          }
-          return new Promise<PlanDecision>((resolve) => {
-            if (entry.controller.signal.aborted) {
-              resolve({ action: "reject", reason: "cancelled" });
-              return;
+        waitForPlanDecision: () =>
+          new Promise<PlanDecision>((resolve) => {
+            let settled = false;
+            const onCancel = (): void => finish({ action: "reject", reason: "cancelled" });
+            const onDeadline = (): void => finish({ action: "reject", reason: "deadline" });
+            function finish(decision: PlanDecision): void {
+              if (settled) return;
+              settled = true;
+              entry.controller.signal.removeEventListener("abort", onCancel);
+              entry.deadline.signal.removeEventListener("abort", onDeadline);
+              if (entry.planDecision === ref) entry.planDecision = null;
+              resolve(decision);
             }
-            entry.planDecision = { resolve };
-          });
-        },
+            const ref = { resolve: (decision: PlanDecision) => finish(decision) };
+            entry.planDecision = ref;
+            entry.controller.signal.addEventListener("abort", onCancel, { once: true });
+            entry.deadline.signal.addEventListener("abort", onDeadline, { once: true });
+            if (entry.controller.signal.aborted) onCancel();
+            else if (entry.deadline.signal.aborted) onDeadline();
+          }),
         onAgentEvent: (event, subtaskId) => this.handleAgentEvent(task.id, event, subtaskId),
         record: (type, payload) => this.record(task.id, type, payload),
         log: (level, message, step) => this.log(task.id, level, message, step),
@@ -1417,7 +1424,13 @@ ${extensionPrompt}`;
         },
         isPauseRequested: () => entry.pauseRequested,
         setTaskState: async (state) => {
-          if (entry.controller.signal.aborted || this.terminalizing.has(task.id)) return;
+          if (
+            entry.controller.signal.aborted ||
+            entry.deadline.signal.aborted ||
+            this.terminalizing.has(task.id)
+          ) {
+            return;
+          }
           await this.setState(task.id, state);
         },
         savePause: async (multiAgentState, progress, usage) => {

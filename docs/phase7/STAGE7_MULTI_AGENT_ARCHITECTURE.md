@@ -2,7 +2,7 @@
 
 - 日期：2026-12-27
 - 分支：`feature/stage7-multi-agent`（从合并验收后的 `main@beb5e31b2a9071c83759f5f2bde05e3912d85f75` 创建）
-- 状态：ACCEPTANCE_READY（PR [#9](https://github.com/xnsx13/ResponseHarness/pull/9) OPEN、`mergeable: MERGEABLE`、未合并；Commit 1 `298e2fcd87f360860dcbe80b05bb5a73b6cefb69` 分支 Windows CI run `52129768083` success；未合并前不计 DONE）
+- 状态：ACCEPTANCE_READY（PR [#9](https://github.com/xnsx13/ResponseHarness/pull/9) OPEN、`mergeable: MERGEABLE`、未合并；Commit 1/2 分支 Windows CI 均 success；Commit 3 代码审查修复精确 Head 与 CI run 见 PR #9 描述；未合并前不计 DONE）
 - 适用范围：Stage 7 计划内的多智能体角色与编排、可审查计划、事件协议与前端面板、安全与预算边界；不包含 Stage 8 Memory/Context Engine、Stage 9 安全沙箱、Stage 11 完整 Codex 工作台。
 
 ## 1. 目标与边界
@@ -111,4 +111,21 @@ RuntimeEngine (Stage 2 生命周期 / SSE / 审批 / 暂停恢复 / 取消 / dea
 18. 单个子任务 `timeoutMs: 1000` 超时失败，独立子任务仍完成。
 19. 工作流步骤级 `modelId` 路由到独立模型（验证 B13 步骤/角色模型选择断言）。
 
-本地验证结果：全量 `pnpm test` 21 个测试文件 343 项（342 通过 / 1 跳过，既有测试无回归）；`pnpm typecheck`（根 `tsconfig.json` 与 `apps/web/tsconfig.json`）通过；`format:check`、`build` 与桌面 `bundle` 均通过。分支 Windows CI：Commit 1 `298e2fcd87f360860dcbe80b05bb5a73b6cefb69` 的 run `52129768083` **success**（含 Windows 安装包构建与安装/启动/验证/卸载步骤）；Commit 2（ACCEPTANCE_READY 文档同步）精确 SHA 与 run ID 记录于 PR #9 描述及验收汇报。
+代码审查修复新增回归测试 `tests/multi-agent-review-fixes.test.ts` 共 14 项（Stage 7 测试合计 33 项）：
+
+20. 原型键/保留名子任务 ID（`__proto__`/`constructor`/`toString` 等）与 `NaN`/非数值 `maxSteps`/`timeoutMs` 在核心、`POST /tasks` 与 `/plan` 更新中均被拒绝（`config_invalid` / 400），原计划版本不受影响；`maxConcurrency: NaN` 回退默认值。
+21. 全局 `maxToolCalls` 跨波次不放大切片：唯一工具额度用完后后续子任务不会获得非零工具切片，不产生越预算写文件。
+22. 三方工具白名单交集：父任务 Agent 预设 `allowedTools` ∩ 角色 `agentId` 预设 `allowedTools` ∩ 角色 `allowedTools`，越界写工具不出现在模型 schema 且执行被阻断、文件不落盘。
+23. 动态工具发现不强塞白名单外的 `tool_search`/`tool_load`：角色显式排除时模型请求仅含角色白名单工具。
+24. `tool_search`/`tool_load` 目录按角色白名单过滤：搜索结果不含白名单外工具，`tool_load` 无法加载未授权工具 schema。
+25. 子 Agent 工具审批期间（`waiting_approval` 但无待确认计划）调用 `/plan` 返回 409 且不中断工具审批；同一计划并发重复 `approve` 恰好一个 200、一个 409。
+26. 计划确认阶段受 wall-clock deadline 约束：未批准时按时 `timed_out` 收敛，`durationMs` 不回退清零，`planning` 阶段完整闭合，`pending` 子任务转 `skipped`，事件重放与实时一致。
+27. 模型规划器响应缺省 `usage` 时仍累计 `modelRequests`/`unreportedRequests`/`byModel` 请求数（含规划调用）。
+28. 模型规划器输出非数值 `maxSteps` 时安全回退确定性计划（`strategy: "deterministic"`）并正常完成。
+29. `plan.updated` 事件与 `planHistory` 中的修改 `reason` 经 `redactSecrets` 脱敏，事件重放一致。
+30. `buildTaskDetail` 折叠：`phase.started` 预建 `planning` 阶段且不被 `plan.created` 覆盖丢失、`agent.paused` 同步 Agent 状态、`task.finished`（含 `timed_out`）收敛所有子任务/Agent/阶段终态与 `finishedAt`。
+31. `WorkspaceWriteCoordinator.runExclusive`：排队中的写锁等待者在 `AbortSignal` 触发后不执行操作并释放锁队列槽位，不阻塞后续写者。
+32. v3 检查点跨字段校验：`planApproved: false`、未在计划中的 `activeAgents` 子任务 ID、越界 `timeoutMs` 在加载时即报 `task_checkpoint_invalid`。
+33. 前端纯草稿助手：全角/半角逗号与换行分隔解析、ID 修改精确依赖联动（不误改 `a-2`）、删除行清理悬空依赖、原型 ID/重复 ID/自依赖/环/未知角色/NaN `maxSteps` 前端校验。
+
+本地验证结果：全量 `pnpm test` 22 个测试文件 357 项（356 通过 / 1 跳过，既有测试无回归）；`pnpm typecheck`（根 `tsconfig.json` 与 `apps/web/tsconfig.json`）通过；`format:check`、`build` 与桌面 `bundle` 均通过。分支 Windows CI：Commit 1 `298e2fcd87f360860dcbe80b05bb5a73b6cefb69` 的 run `52129768083` **success**（含 Windows 安装包构建与安装/启动/验证/卸载步骤）；Commit 2（仅文档状态同步）与 Commit 3（代码审查修复及 14 项回归测试）的精确 SHA 与在其精确 `headSha` 上触发的分支 Windows CI run ID 均记录于 PR #9 描述及负责人汇报。

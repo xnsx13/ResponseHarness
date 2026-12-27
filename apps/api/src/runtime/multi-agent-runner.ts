@@ -129,9 +129,11 @@ export class WorkspaceWriteCoordinator {
   async runExclusive<T>(
     subtaskId: string,
     targetPath: string | null,
-    operation: () => Promise<T>
+    operation: () => Promise<T>,
+    signal?: AbortSignal
   ): Promise<T> {
     const key = targetPath ?? "(workspace-write)";
+    signal?.throwIfAborted();
     const queuedCount = this.pendingTargets.get(key) ?? 0;
     if (this.busy || queuedCount > 0) {
       const otherOwner =
@@ -140,6 +142,7 @@ export class WorkspaceWriteCoordinator {
           : "concurrent-subtask";
       await this.onConflict(subtaskId, otherOwner, key);
     }
+    signal?.throwIfAborted();
     this.pendingTargets.set(key, queuedCount + 1);
     let release: () => void = () => {};
     const prior = this.tail;
@@ -148,6 +151,10 @@ export class WorkspaceWriteCoordinator {
     });
     await prior;
     this.pendingTargets.set(key, Math.max(0, (this.pendingTargets.get(key) ?? 1) - 1));
+    if (signal?.aborted) {
+      release();
+      signal.throwIfAborted();
+    }
     const previousOwner = this.currentOwner;
     this.busy = true;
     this.currentOwner = subtaskId;
@@ -163,6 +170,28 @@ export class WorkspaceWriteCoordinator {
 
 function isMutatingTool(tool: RegisteredTool): boolean {
   return tool.riskLevel !== "L0";
+}
+
+/** Intersects two optional allowlists (`undefined`/`null` = unrestricted). */
+function intersectAllowlists(
+  a: readonly string[] | null | undefined,
+  b: readonly string[] | null | undefined
+): string[] | undefined {
+  const left = a === null || a === undefined ? undefined : [...new Set(a)];
+  const right = b === null || b === undefined ? undefined : [...new Set(b)];
+  if (left === undefined && right === undefined) return undefined;
+  if (left === undefined) return right;
+  if (right === undefined) return left;
+  const rightSet = new Set(right);
+  return left.filter((name) => rightSet.has(name));
+}
+
+function withDiscoveryDefaults(
+  allowedTools: readonly string[] | null,
+  dynamic: boolean
+): string[] | undefined {
+  if (allowedTools === null) return undefined;
+  return dynamic ? [...new Set([...allowedTools, ...TOOL_DISCOVERY_NAMES])] : [...allowedTools];
 }
 
 function cloneAllocation(allocation: MultiAgentBudgetAllocation): MultiAgentBudgetAllocation {
@@ -241,7 +270,7 @@ export class MultiAgentTaskExecutor {
   private planHistory: MultiAgentPlanHistoryEntry[] = [];
   private conflicts: MultiAgentConflictRecord[] = [];
   private runtimeConflicts: MultiAgentConflictRecord[] = [];
-  private subtasks: Record<string, MultiAgentSubtaskState> = {};
+  private subtasks: Record<string, MultiAgentSubtaskState> = Object.create(null);
   private ledger: Ledger = {
     steps: 0,
     toolCalls: 0,
@@ -317,7 +346,7 @@ export class MultiAgentTaskExecutor {
       this.planApproved = state.planApproved;
       this.planHistory = state.planHistory.map((item) => ({ ...item }));
       this.conflicts = state.conflicts.map((item) => ({ ...item }));
-      this.subtasks = {};
+      this.subtasks = Object.create(null);
       for (const [id, sub] of Object.entries(state.subtasks)) {
         this.subtasks[id] = {
           ...sub,
@@ -352,14 +381,17 @@ export class MultiAgentTaskExecutor {
       if (this.host.signal.aborted) {
         return this.finalize("cancelled");
       }
+      if (this.host.deadlineSignal.aborted) {
+        return this.finalize("timed_out");
+      }
       if (!this.planApproved) {
         return this.finalize("cancelled", "计划未获批准，未执行任何子任务。");
       }
       for (const task of this.plan.tasks) {
-        if (!this.subtasks[task.id]) this.subtasks[task.id] = { status: "pending", attempts: 0 };
+        if (!Object.hasOwn(this.subtasks, task.id)) {
+          this.subtasks[task.id] = { status: "pending", attempts: 0 };
+        }
       }
-      this.elapsedBase = 0;
-      this.segmentStartedAt = Date.now();
     }
 
     if (!checkpoint || checkpoint.version !== 3) {
@@ -392,7 +424,7 @@ export class MultiAgentTaskExecutor {
           subtaskId: subtask.id,
           role: subtask.role,
           modelId: descriptor.modelId,
-          allowedTools: descriptor.allowedTools,
+          allowedTools: descriptor.allowedTools ?? null,
           dependsOn: [...subtask.dependsOn],
           targetFiles: [...subtask.targetFiles]
         });
@@ -411,9 +443,14 @@ export class MultiAgentTaskExecutor {
       for (const subtask of this.plan.tasks) {
         const activeState = bySubtask.get(subtask.id);
         const state = this.subtasks[subtask.id];
-        if (!activeState || !state || state.status === "completed") continue;
+        if (!state || state.status === "completed") continue;
         if (state.status !== "paused" && state.status !== "running") continue;
-        launch(subtask, activeState.allocation, activeState.attempt, activeState.agent);
+        if (activeState) {
+          launch(subtask, activeState.allocation, activeState.attempt, activeState.agent);
+        } else {
+          // Defensive fallback: never strand a running/paused subtask without a snapshot.
+          state.status = "pending";
+        }
       }
     }
 
@@ -558,6 +595,9 @@ export class MultiAgentTaskExecutor {
       return;
     }
 
+    // Register the decision waiter BEFORE flipping task state so there is no
+    // window where /plan sees waiting_approval but has no waiter to resolve.
+    let decisionPromise = this.host.waitForPlanDecision();
     await this.host.setTaskState("waiting_approval");
     await this.host.record("phase.started", {
       phaseId: "confirmation",
@@ -567,9 +607,9 @@ export class MultiAgentTaskExecutor {
     await this.emitProgress("waiting_approval", "等待确认多 Agent 执行计划。");
     await this.host.log("info", "Multi-agent plan is waiting for user confirmation.");
 
-    while (!this.host.signal.aborted) {
-      const decision = await this.host.waitForPlanDecision();
-      if (this.host.signal.aborted) break;
+    while (!this.host.signal.aborted && !this.host.deadlineSignal.aborted) {
+      const decision = await decisionPromise;
+      if (this.host.signal.aborted || this.host.deadlineSignal.aborted) break;
       if (decision.action === "reject") {
         this.plan.status = "rejected";
         await this.host.record("plan.rejected", {
@@ -594,18 +634,20 @@ export class MultiAgentTaskExecutor {
         });
         this.plan = { ...rebuilt.plan, status: "awaiting_confirmation" };
         this.conflicts = rebuilt.conflicts;
+        const reason = redactSecrets(decision.reason ?? "用户修改了计划任务");
         this.planHistory.push({
           version: this.plan.version,
           ts: Date.now(),
-          reason: redactSecrets(decision.reason ?? "用户修改了计划任务"),
+          reason,
           source: "user"
         });
         await this.host.record("plan.updated", {
           plan: this.plan,
           conflicts: this.conflicts,
-          reason: decision.reason ?? "用户修改了计划任务",
+          reason,
           source: "user"
         });
+        decisionPromise = this.host.waitForPlanDecision();
         continue;
       }
       if (decision.action === "approve") {
@@ -643,10 +685,17 @@ export class MultiAgentTaskExecutor {
           edited: Boolean(decision.tasks)
         });
         await this.host.record("phase.completed", { phaseId: "confirmation", status: "completed" });
+        if (this.host.signal.aborted) return;
+        if (this.host.deadlineSignal.aborted) return;
         await this.host.setTaskState("running");
         return;
       }
+      // Unknown/duplicate signal wakeups: re-arm the waiter if still open.
+      if (this.host.signal.aborted || this.host.deadlineSignal.aborted) break;
+      decisionPromise = this.host.waitForPlanDecision();
     }
+    // Cancelled or timed out while waiting: close the confirmation phase cleanly.
+    await this.host.record("phase.completed", { phaseId: "confirmation", status: "cancelled" });
   }
 
   private async tryModelPlan(maxConcurrency: number): Promise<{
@@ -670,7 +719,7 @@ export class MultiAgentTaskExecutor {
           { role: "user", content: this.host.task.prompt }
         ],
         tools: [],
-        signal: this.host.signal
+        signal: AbortSignal.any([this.host.signal, this.host.deadlineSignal])
       });
       const text = response.message.content ?? "";
       const start = text.indexOf("{");
@@ -688,12 +737,33 @@ export class MultiAgentTaskExecutor {
         strategy: "model",
         mode: this.options.mode
       });
+      const modelInfo: UsageModelInfo = {
+        modelId: record.id,
+        providerKind: record.kind,
+        model: record.model
+      };
+      this.ledger.modelRequests += 1;
       if (response.usage) {
-        this.ledger.modelRequests += 1;
         this.ledger.inputTokens += response.usage.inputTokens;
         this.ledger.outputTokens += response.usage.outputTokens;
-        this.ledger.totalTokens += response.usage.inputTokens + response.usage.outputTokens;
+        this.ledger.totalTokens += response.usage.totalTokens;
+      } else {
+        this.unreportedRequests += 1;
       }
+      const key = `${modelInfo.modelId ?? ""}|${modelInfo.providerKind}|${modelInfo.model}`;
+      const existing = this.byModel.get(key) ?? {
+        ...modelInfo,
+        inputTokens: 0,
+        outputTokens: 0,
+        totalTokens: 0,
+        requests: 0
+      };
+      existing.inputTokens += response.usage?.inputTokens ?? 0;
+      existing.outputTokens += response.usage?.outputTokens ?? 0;
+      existing.totalTokens += response.usage?.totalTokens ?? 0;
+      existing.requests += 1;
+      this.byModel.set(key, existing);
+      await this.host.record("usage.updated", { usageStats: this.usageStats() });
       void maxConcurrency;
       return built;
     } catch (error) {
@@ -753,7 +823,9 @@ export class MultiAgentTaskExecutor {
 
     const perSteps = Math.max(1, Math.floor(availSteps / count));
     const perModels = Math.max(1, Math.floor(availModels / count));
-    const perTools = Math.max(1, Math.floor(availTools / count));
+    // Never floor tool budget up to 1: an empty tool budget must yield 0 so
+    // sub-agents cannot collectively exceed the parent's maxToolCalls.
+    const perTools = Math.max(0, Math.floor(availTools / count));
     const perChanges = Math.max(0, Math.floor(availChanges / count));
     const perTokens = availTokens === null ? null : Math.max(1, Math.floor(availTokens / count));
 
@@ -794,20 +866,26 @@ export class MultiAgentTaskExecutor {
     dynamicDiscovery: boolean;
   } {
     const role = this.orchestrator.registry.get(subtask.role);
-    const resolved = this.deps.config.resolveAgent(role.agentId ?? this.host.task.agentId);
+    const taskResolved = this.deps.config.resolveAgent(this.host.task.agentId);
+    const parentAgent = taskResolved.agent;
+    const resolved = role.agentId ? this.deps.config.resolveAgent(role.agentId) : taskResolved;
     const modelId = role.modelId ?? resolved.agent.modelId ?? this.host.task.modelId;
-    const dynamicDiscovery = resolved.agent.toolDiscovery === "dynamic";
-    const baseAllowed =
-      resolved.agent.allowedTools === null
-        ? undefined
-        : dynamicDiscovery
-          ? [...new Set([...resolved.agent.allowedTools, ...TOOL_DISCOVERY_NAMES])]
-          : resolved.agent.allowedTools;
-    const intersected = this.orchestrator.registry.resolveAllowedTools(role, baseAllowed);
-    const allowedTools =
-      intersected !== undefined && dynamicDiscovery
-        ? [...new Set([...intersected, ...TOOL_DISCOVERY_NAMES])]
-        : intersected;
+    // Three-way intersection: parent task agent preset ∩ role agentId preset ∩ role allowlist.
+    const parentAllowed = withDiscoveryDefaults(
+      parentAgent.allowedTools,
+      parentAgent.toolDiscovery === "dynamic"
+    );
+    const presetAllowed = withDiscoveryDefaults(
+      resolved.agent.allowedTools,
+      resolved.agent.toolDiscovery === "dynamic"
+    );
+    const combinedBase = intersectAllowlists(parentAllowed, presetAllowed);
+    const allowedTools = this.orchestrator.registry.resolveAllowedTools(role, combinedBase ?? null);
+    const roleWantsDiscovery = resolved.agent.toolDiscovery === "dynamic";
+    const dynamicDiscovery =
+      roleWantsDiscovery &&
+      (allowedTools === undefined ||
+        TOOL_DISCOVERY_NAMES.every((name) => allowedTools.includes(name)));
     return { resolved, modelId, allowedTools, dynamicDiscovery };
   }
 
@@ -846,7 +924,12 @@ export class MultiAgentTaskExecutor {
             .catch(() => undefined);
         }
       });
-      const registry = await this.buildToolRegistry(subtask, resolved);
+      const registry = await this.buildToolRegistry(
+        subtask,
+        resolved,
+        allowedTools,
+        dynamicDiscovery
+      );
 
       const role = this.orchestrator.registry.get(subtask.role);
       const basePrompt = this.deps.config.systemPrompt(resolved, {
@@ -890,7 +973,14 @@ export class MultiAgentTaskExecutor {
         tools: registry,
         budget,
         systemPrompt,
-        ...(dynamicDiscovery ? { initialToolNames: TOOL_DISCOVERY_NAMES } : {}),
+        ...(dynamicDiscovery
+          ? {
+              initialToolNames:
+                allowedTools === undefined
+                  ? TOOL_DISCOVERY_NAMES
+                  : TOOL_DISCOVERY_NAMES.filter((name) => allowedTools.includes(name))
+            }
+          : {}),
         ...(allowedTools === undefined ? {} : { allowedTools })
       });
       const result = await agent.run(prompt, {
@@ -1031,7 +1121,9 @@ export class MultiAgentTaskExecutor {
 
   private async buildToolRegistry(
     subtask: PlannedSubtask,
-    resolved: ResolvedAgent
+    resolved: ResolvedAgent,
+    allowedTools: string[] | undefined,
+    dynamicDiscovery: boolean
   ): Promise<ToolRegistry> {
     const { settings, config, gitAvailable, extensions } = this.deps;
     const workspace = this.host.workspaceDir;
@@ -1057,12 +1149,21 @@ export class MultiAgentTaskExecutor {
         if (!baseRegistry.has(tool.name)) baseRegistry.register(tool);
       }
     }
-    const configured = config.applyToolConfig(baseRegistry, resolved.agent);
+    const configuredAll = config.applyToolConfig(baseRegistry, resolved.agent);
+    // Restrict both the registry and the discovery catalog to the role/parent
+    // allowlist intersection so tool_search/tool_load cannot leak schemas or names.
+    const allowedSet = allowedTools === undefined ? null : new Set(allowedTools);
+    const configured = new ToolRegistry();
+    for (const tool of configuredAll.entries()) {
+      if (allowedSet === null || allowedSet.has(tool.name)) configured.register(tool);
+    }
     const withDiscovery = new ToolRegistry();
     for (const tool of configured.entries()) withDiscovery.register(tool);
-    if (resolved.agent.toolDiscovery === "dynamic") {
+    if (dynamicDiscovery) {
       for (const tool of createToolDiscoveryTools(configured)) {
-        if (!withDiscovery.has(tool.name)) withDiscovery.register(tool);
+        if ((allowedSet === null || allowedSet.has(tool.name)) && !withDiscovery.has(tool.name)) {
+          withDiscovery.register(tool);
+        }
       }
     }
     const instrumented = instrumentToolRegistry(withDiscovery, {
@@ -1087,8 +1188,11 @@ export class MultiAgentTaskExecutor {
           execute: (input, context) => {
             const raw = (input as { path?: unknown } | null)?.path;
             const target = typeof raw === "string" ? raw.replace(/\\/g, "/") : null;
-            return this.writeCoordinator.runExclusive(subtask.id, target, () =>
-              tool.execute(input, context)
+            return this.writeCoordinator.runExclusive(
+              subtask.id,
+              target,
+              () => tool.execute(input, context),
+              context.signal
             );
           }
         });
@@ -1234,7 +1338,7 @@ export class MultiAgentTaskExecutor {
     pausedSnapshots: MultiAgentActiveAgentState[]
   ): Promise<MultiAgentRunOutcome | null> {
     const activeIds = new Set(pausedSnapshots.map((item) => item.subtaskId));
-    const subtasksSnapshot: Record<string, MultiAgentSubtaskState> = {};
+    const subtasksSnapshot: Record<string, MultiAgentSubtaskState> = Object.create(null);
     for (const [id, state] of Object.entries(this.subtasks)) {
       subtasksSnapshot[id] = {
         ...state,
@@ -1340,12 +1444,17 @@ export class MultiAgentTaskExecutor {
     stopReason?: string,
     summaryText?: string
   ): MultiAgentRunOutcome {
-    // Cancel/skip any subtasks that never completed when the task terminates early.
+    // Converge unfinished subtasks on early exit (matches task-view task.finished fold).
     for (const [id, state] of Object.entries(this.subtasks)) {
-      if (state.status === "pending" || state.status === "running") {
-        state.status = status === "cancelled" ? "cancelled" : "skipped";
+      if (state.status === "running" || state.status === "paused") {
+        state.status = status === "cancelled" ? "cancelled" : "failed";
         state.decision = state.decision ?? "任务提前结束。";
-        state.finishedAt = Date.now();
+        state.finishedAt = state.finishedAt ?? Date.now();
+      } else if (state.status === "pending") {
+        state.status = "skipped";
+        state.decision =
+          state.decision ?? (status === "cancelled" ? "cancelled" : status.toLowerCase());
+        state.finishedAt = state.finishedAt ?? Date.now();
       }
     }
     const usage = {

@@ -2352,6 +2352,13 @@ textarea {
   background: var(--bg-2);
 }
 
+.multi-agent-review-fieldset {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
 .multi-agent-edit-list,
 .multi-agent-children {
   margin: 10px 0 0;

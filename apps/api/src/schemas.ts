@@ -1,7 +1,9 @@
 import { z } from "zod";
 import {
   agentConfigInputSchema,
+  isSafeSubtaskId,
   promptConfigInputSchema,
+  SUBTASK_ID_PATTERN,
   toolConfigInputSchema,
   workflowConfigInputSchema
 } from "@response-harness/core";
@@ -44,13 +46,18 @@ const roleDefinitionSchema = z
   })
   .strict();
 
+const subtaskIdSchema = z
+  .string()
+  .regex(SUBTASK_ID_PATTERN)
+  .refine((value) => isSafeSubtaskId(value), { message: "Reserved or invalid subtask id." });
+
 export const plannedSubtaskInputSchema = z
   .object({
-    id: z.string().min(1).max(64),
+    id: subtaskIdSchema,
     title: z.string().min(1).max(200),
     description: z.string().max(4_000).optional(),
     role: z.string().min(1).max(64),
-    dependsOn: z.array(z.string().min(1).max(64)).max(12).optional(),
+    dependsOn: z.array(z.string().min(1).max(48)).max(12).optional(),
     targetFiles: z.array(z.string().min(1).max(500)).max(40).optional(),
     maxSteps: z.number().int().min(1).max(100).optional(),
     timeoutMs: z.number().int().min(1_000).max(3_600_000).optional()

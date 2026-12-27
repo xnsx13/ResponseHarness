@@ -1,49 +1,24 @@
-import { useEffect, useMemo, useState } from "react";
-import type {
-  MultiAgentRunInfo,
-  MultiAgentTaskOptions,
-  PlannedSubtask,
-  PlannedSubtaskInput
-} from "@response-harness/core";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
+import type { MultiAgentRunInfo, MultiAgentTaskOptions } from "@response-harness/core";
 import { api } from "../api/client";
 import { formatClock, formatDuration } from "../lib/format";
 import {
+  draftsToInputs,
   MULTI_AGENT_MODE_LABELS,
   MULTI_AGENT_PHASE_KIND_LABELS,
   MULTI_AGENT_PHASE_LABELS,
   MULTI_AGENT_PLAN_STATUS_LABELS,
   MULTI_AGENT_SKIP_REASON_LABELS,
   MULTI_AGENT_SUBTASK_STATUS_LABELS,
-  MULTI_AGENT_SUMMARY_STATUS_LABELS
+  MULTI_AGENT_SUMMARY_STATUS_LABELS,
+  type PlanDraftRow,
+  removeDraftRowAt,
+  renameDraftRowId,
+  subtaskToDraftRow,
+  validateDraftInputs
 } from "../lib/multi-agent";
 import { toast } from "../lib/toast";
 import { Markdown } from "./Markdown";
-
-function toInput(task: PlannedSubtask): PlannedSubtaskInput {
-  return {
-    id: task.id,
-    title: task.title,
-    ...(task.description ? { description: task.description } : {}),
-    role: task.role,
-    dependsOn: [...task.dependsOn],
-    targetFiles: [...task.targetFiles],
-    ...(task.maxSteps === null ? {} : { maxSteps: task.maxSteps }),
-    ...(task.timeoutMs === null ? {} : { timeoutMs: task.timeoutMs })
-  };
-}
-
-function cleanInputs(tasks: PlannedSubtaskInput[]): PlannedSubtaskInput[] {
-  return tasks.map((item) => ({
-    id: item.id.trim(),
-    title: item.title.trim(),
-    ...(item.description?.trim() ? { description: item.description.trim() } : {}),
-    role: item.role.trim(),
-    dependsOn: (item.dependsOn ?? []).map((dep) => dep.trim()).filter(Boolean),
-    targetFiles: (item.targetFiles ?? []).map((file) => file.trim()).filter(Boolean),
-    ...(item.maxSteps ? { maxSteps: item.maxSteps } : {}),
-    ...(item.timeoutMs ? { timeoutMs: item.timeoutMs } : {})
-  }));
-}
 
 export function MultiAgentPanel({
   taskId,
@@ -56,43 +31,76 @@ export function MultiAgentPanel({
 }) {
   const { plan } = multiAgent;
   const awaiting = plan?.status === "awaiting_confirmation";
-  const [drafts, setDrafts] = useState<PlannedSubtaskInput[]>(() =>
-    plan ? plan.tasks.map(toInput) : []
+  const roleListId = useId();
+  const rowKeySeq = useRef(0);
+  const nextRowKey = (): string => {
+    rowKeySeq.current += 1;
+    return `draft-row-${rowKeySeq.current}`;
+  };
+  const [drafts, setDrafts] = useState<PlanDraftRow[]>(() =>
+    plan ? plan.tasks.map((task) => subtaskToDraftRow(task, nextRowKey())) : []
   );
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
+  const idFocusRef = useRef<{ index: number; value: string } | null>(null);
+  const lastSyncedKeyRef = useRef(plan ? `${plan.id}:${plan.version}:${plan.status}` : "no-plan");
+  const minExpectedVersionRef = useRef(0);
   const [errorText, setErrorText] = useState<string | null>(null);
   const [rejectReason, setRejectReason] = useState("");
 
+  const planSyncKey = plan ? `${plan.id}:${plan.version}:${plan.status}` : "no-plan";
   useEffect(() => {
-    if (plan) setDrafts(plan.tasks.map(toInput));
+    // Never overwrite drafts while a request is in flight, when SSE is still on a
+    // version older than an already-acknowledged update, or for a plan key already
+    // reflected by local state (so edits made right after save are not clobbered).
+    if (busy || !plan) return;
+    if (plan.version < minExpectedVersionRef.current) return;
+    if (lastSyncedKeyRef.current === planSyncKey) return;
+    lastSyncedKeyRef.current = planSyncKey;
+    setDrafts(plan.tasks.map((task) => subtaskToDraftRow(task, nextRowKey())));
     setErrorText(null);
-  }, [plan?.id, plan?.version, plan?.status]);
+  }, [plan, planSyncKey, busy]);
+
+  const roles = useMemo(
+    () =>
+      new Map<string, string>([
+        ["explorer", "探索分析"],
+        ["implementer", "实现工作者"],
+        ["reviewer", "审查验证"],
+        ...(options?.roles ?? []).map((role) => [role.id, role.name] as const)
+      ]),
+    [options?.roles]
+  );
 
   const dirty = useMemo(() => {
     if (!plan) return false;
     return (
-      JSON.stringify(cleanInputs(drafts)) !== JSON.stringify(cleanInputs(plan.tasks.map(toInput)))
+      JSON.stringify(draftsToInputs(drafts)) !==
+      JSON.stringify(draftsToInputs(plan.tasks.map((task) => subtaskToDraftRow(task, "cmp"))))
     );
   }, [drafts, plan]);
 
   const sendDecision = async (action: "approve" | "update" | "reject") => {
-    if (busy) return;
+    if (busyRef.current) return;
+    const tasks = draftsToInputs(drafts);
+    if (action !== "reject") {
+      const validationError = validateDraftInputs(tasks, [...roles.keys()]);
+      if (validationError) {
+        setErrorText(validationError);
+        toast(validationError);
+        return;
+      }
+    } else if (rejectReason.trim().length > 2_000) {
+      const message = "拒绝原因不能超过 2000 字。";
+      setErrorText(message);
+      toast(message);
+      return;
+    }
+    busyRef.current = true;
     setBusy(true);
     setErrorText(null);
     try {
-      const tasks = cleanInputs(drafts);
-      if (action !== "reject") {
-        if (tasks.length === 0) {
-          setErrorText("计划至少需要一个子任务。");
-          return;
-        }
-        const invalid = tasks.find((item) => !item.id || !item.title || !item.role);
-        if (invalid) {
-          setErrorText("每个子任务的 ID、标题和角色都不能为空。");
-          return;
-        }
-      }
-      await api.respondPlan(taskId, {
+      const res = await api.respondPlan(taskId, {
         action,
         ...(action === "reject"
           ? { reason: rejectReason.trim() || "用户拒绝执行该计划" }
@@ -100,6 +108,8 @@ export function MultiAgentPanel({
             ? {}
             : { tasks, summary: "用户在确认面板中调整的子任务计划" })
       });
+      lastSyncedKeyRef.current = `${res.plan.id}:${res.plan.version}:${res.plan.status}`;
+      minExpectedVersionRef.current = res.plan.version;
       toast(
         action === "approve" ? "计划已批准" : action === "update" ? "计划修改已保存" : "已拒绝计划"
       );
@@ -108,22 +118,16 @@ export function MultiAgentPanel({
       setErrorText(message);
       toast(`计划操作失败：${message}`);
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
   };
 
-  const updateDraft = (index: number, patch: Partial<PlannedSubtaskInput>) => {
+  const updateDraft = (index: number, patch: Partial<PlanDraftRow>) => {
     setDrafts((current) =>
       current.map((item, idx) => (idx === index ? { ...item, ...patch } : item))
     );
   };
-
-  const roles = new Map<string, string>([
-    ["explorer", "探索分析"],
-    ["implementer", "实现工作者"],
-    ["reviewer", "审查验证"],
-    ...(options?.roles ?? []).map((role) => [role.id, role.name] as const)
-  ]);
   const allConflicts = [...multiAgent.planConflicts, ...multiAgent.runtimeConflicts];
   const agentRuns = Object.values(multiAgent.agents);
 
@@ -169,148 +173,162 @@ export function MultiAgentPanel({
             计划等待确认。你可以直接批准、修改子任务后保存，或拒绝整个计划（拒绝不会产生任何工作区变更）。
           </div>
           {errorText ? <p className="notice notice-error">{errorText}</p> : null}
-          <ul className="multi-agent-edit-list">
-            {drafts.map((draft, index) => (
-              <li key={`${index}-${draft.id}`} className="multi-agent-edit-item">
-                <div className="multi-agent-edit-row">
+          <fieldset className="multi-agent-review-fieldset" disabled={busy}>
+            <ul className="multi-agent-edit-list">
+              {drafts.map((draft, index) => (
+                <li key={draft.key} className="multi-agent-edit-item">
+                  <div className="multi-agent-edit-row">
+                    <label className="field">
+                      <span>子任务 ID</span>
+                      <input
+                        value={draft.id}
+                        onFocus={() => {
+                          idFocusRef.current = { index, value: draft.id };
+                        }}
+                        onChange={(event) => updateDraft(index, { id: event.target.value })}
+                        onBlur={() => {
+                          const before = idFocusRef.current;
+                          idFocusRef.current = null;
+                          if (before && before.index === index) {
+                            const currentValue = draft.id;
+                            setDrafts((current) =>
+                              renameDraftRowId(
+                                current,
+                                index,
+                                before.value,
+                                current[index]?.id ?? currentValue
+                              )
+                            );
+                          }
+                        }}
+                      />
+                    </label>
+                    <label className="field multi-agent-edit-grow">
+                      <span>标题</span>
+                      <input
+                        value={draft.title}
+                        onChange={(event) => updateDraft(index, { title: event.target.value })}
+                      />
+                    </label>
+                    <label className="field">
+                      <span>角色</span>
+                      <input
+                        value={draft.role}
+                        list={roleListId}
+                        onChange={(event) => updateDraft(index, { role: event.target.value })}
+                      />
+                    </label>
+                  </div>
+                  <div className="multi-agent-edit-row">
+                    <label className="field multi-agent-edit-grow">
+                      <span>依赖子任务 ID（逗号分隔，可空）</span>
+                      <input
+                        value={draft.dependsOnText}
+                        onChange={(event) =>
+                          updateDraft(index, { dependsOnText: event.target.value })
+                        }
+                      />
+                    </label>
+                    <label className="field multi-agent-edit-grow">
+                      <span>预期修改文件（逗号分隔，可空）</span>
+                      <input
+                        value={draft.targetFilesText}
+                        onChange={(event) =>
+                          updateDraft(index, { targetFilesText: event.target.value })
+                        }
+                      />
+                    </label>
+                  </div>
                   <label className="field">
-                    <span>子任务 ID</span>
+                    <span>子任务说明</span>
                     <input
-                      value={draft.id}
-                      onChange={(event) => updateDraft(index, { id: event.target.value })}
+                      value={draft.description}
+                      onChange={(event) => updateDraft(index, { description: event.target.value })}
                     />
                   </label>
-                  <label className="field multi-agent-edit-grow">
-                    <span>标题</span>
-                    <input
-                      value={draft.title}
-                      onChange={(event) => updateDraft(index, { title: event.target.value })}
-                    />
-                  </label>
-                  <label className="field">
-                    <span>角色</span>
-                    <input
-                      value={draft.role}
-                      list="multi-agent-role-options"
-                      onChange={(event) => updateDraft(index, { role: event.target.value })}
-                    />
-                  </label>
-                </div>
-                <div className="multi-agent-edit-row">
-                  <label className="field multi-agent-edit-grow">
-                    <span>依赖子任务 ID（逗号分隔，可空）</span>
-                    <input
-                      value={(draft.dependsOn ?? []).join(", ")}
-                      onChange={(event) =>
-                        updateDraft(index, {
-                          dependsOn: event.target.value
-                            .split(",")
-                            .map((dep) => dep.trim())
-                            .filter(Boolean)
-                        })
-                      }
-                    />
-                  </label>
-                  <label className="field multi-agent-edit-grow">
-                    <span>预期修改文件（逗号分隔，可空）</span>
-                    <input
-                      value={(draft.targetFiles ?? []).join(", ")}
-                      onChange={(event) =>
-                        updateDraft(index, {
-                          targetFiles: event.target.value
-                            .split(",")
-                            .map((file) => file.trim())
-                            .filter(Boolean)
-                        })
-                      }
-                    />
-                  </label>
-                </div>
-                <label className="field">
-                  <span>子任务说明</span>
-                  <input
-                    value={draft.description ?? ""}
-                    onChange={(event) => updateDraft(index, { description: event.target.value })}
-                  />
-                </label>
-                <div className="multi-agent-edit-actions">
-                  <button
-                    type="button"
-                    className="button button-ghost button-small"
-                    disabled={busy || drafts.length <= 1}
-                    onClick={() =>
-                      setDrafts((current) => current.filter((_, idx) => idx !== index))
+                  <div className="multi-agent-edit-actions">
+                    <button
+                      type="button"
+                      className="button button-ghost button-small"
+                      disabled={busy || drafts.length <= 1}
+                      onClick={() => setDrafts((current) => removeDraftRowAt(current, index))}
+                    >
+                      移除该子任务
+                    </button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+            <div className="multi-agent-review-actions">
+              <button
+                type="button"
+                className="button button-ghost button-small"
+                disabled={busy || drafts.length >= 12}
+                onClick={() => {
+                  const baseId = `task-${drafts.length + 1}`;
+                  let candidate = baseId;
+                  let suffix = drafts.length + 1;
+                  while (drafts.some((item) => item.id === candidate)) {
+                    suffix += 1;
+                    candidate = `${baseId}-${suffix}`;
+                  }
+                  const lastId = drafts.length > 0 ? drafts[drafts.length - 1]!.id.trim() : "";
+                  setDrafts((current) => [
+                    ...current,
+                    {
+                      key: nextRowKey(),
+                      id: candidate,
+                      title: "新子任务",
+                      role: "implementer",
+                      description: "",
+                      dependsOnText: lastId ? lastId : "",
+                      targetFilesText: ""
                     }
-                  >
-                    移除该子任务
-                  </button>
-                </div>
-              </li>
-            ))}
-          </ul>
-          <datalist id="multi-agent-role-options">
+                  ]);
+                }}
+              >
+                添加子任务
+              </button>
+              <button
+                type="button"
+                className="button button-primary button-small"
+                disabled={busy}
+                onClick={() => void sendDecision("approve")}
+              >
+                {dirty ? "批准当前修改并执行" : "批准并执行"}
+              </button>
+              <button
+                type="button"
+                className="button button-ghost button-small"
+                disabled={busy || !dirty}
+                onClick={() => void sendDecision("update")}
+              >
+                保存修改（暂不执行）
+              </button>
+            </div>
+            <div className="multi-agent-reject-row">
+              <input
+                placeholder="拒绝原因（可选）"
+                value={rejectReason}
+                onChange={(event) => setRejectReason(event.target.value)}
+              />
+              <button
+                type="button"
+                className="button button-danger button-small"
+                disabled={busy}
+                onClick={() => void sendDecision("reject")}
+              >
+                拒绝计划
+              </button>
+            </div>
+          </fieldset>
+          <datalist id={roleListId}>
             {[...roles.entries()].map(([id, name]) => (
               <option key={id} value={id}>
                 {name}
               </option>
             ))}
           </datalist>
-          <div className="multi-agent-review-actions">
-            <button
-              type="button"
-              className="button button-ghost button-small"
-              disabled={busy || drafts.length >= 12}
-              onClick={() => {
-                const nextId = `task-${drafts.length + 1}`;
-                setDrafts((current) => [
-                  ...current,
-                  {
-                    id: current.some((item) => item.id === nextId)
-                      ? `${nextId}-${current.length + 1}`
-                      : nextId,
-                    title: "新子任务",
-                    description: "",
-                    role: "implementer",
-                    dependsOn: current.length > 0 ? [current[current.length - 1]!.id] : [],
-                    targetFiles: []
-                  }
-                ]);
-              }}
-            >
-              添加子任务
-            </button>
-            <button
-              type="button"
-              className="button button-primary button-small"
-              disabled={busy}
-              onClick={() => void sendDecision("approve")}
-            >
-              {dirty ? "批准当前修改并执行" : "批准并执行"}
-            </button>
-            <button
-              type="button"
-              className="button button-ghost button-small"
-              disabled={busy || !dirty}
-              onClick={() => void sendDecision("update")}
-            >
-              保存修改（暂不执行）
-            </button>
-          </div>
-          <div className="multi-agent-reject-row">
-            <input
-              placeholder="拒绝原因（可选）"
-              value={rejectReason}
-              onChange={(event) => setRejectReason(event.target.value)}
-            />
-            <button
-              type="button"
-              className="button button-danger button-small"
-              disabled={busy}
-              onClick={() => void sendDecision("reject")}
-            >
-              拒绝计划
-            </button>
-          </div>
         </div>
       ) : null}
 

@@ -449,7 +449,37 @@ export function buildTaskDetail(task: TaskInfo, events: TaskEvent[]): TaskDetail
           maxConcurrency?: number;
         };
         const plan = payload.plan;
-        const subtasks: Record<string, MultiAgentSubtaskState> = {};
+        if (multiAgent) {
+          // A planning phase may have already started before plan.created: update
+          // in place so its phase entry (and close event) are preserved.
+          const subtasks: Record<string, MultiAgentSubtaskState> = {};
+          for (const taskItem of plan.tasks) {
+            subtasks[taskItem.id] = multiAgent.subtasks[taskItem.id] ?? {
+              status: "pending",
+              attempts: 0
+            };
+          }
+          multiAgent.plan = plan;
+          multiAgent.mode = plan.mode;
+          multiAgent.maxConcurrency =
+            payload.maxConcurrency ??
+            task.multiAgentOptions?.maxConcurrency ??
+            multiAgent.maxConcurrency;
+          multiAgent.planConflicts = payload.conflicts ?? [];
+          multiAgent.subtasks = subtasks;
+          multiAgent.phase = plan.status === "awaiting_confirmation" ? "confirming" : "executing";
+          if (multiAgent.planHistory.length === 0) {
+            multiAgent.planHistory.push({
+              version: plan.version,
+              ts: event.ts,
+              reason: "初始计划生成",
+              source: "planner"
+            });
+          }
+          multiAgent.completion = computeMultiAgentCompletion(subtasks);
+          break;
+        }
+        const subtasks: Record<string, MultiAgentSubtaskState> = Object.create(null);
         for (const taskItem of plan.tasks) {
           subtasks[taskItem.id] = { status: "pending", attempts: 0 };
         }
@@ -469,7 +499,7 @@ export function buildTaskDetail(task: TaskInfo, events: TaskEvent[]): TaskDetail
           ],
           runtimeConflicts: [],
           subtasks,
-          agents: {},
+          agents: Object.create(null),
           phases: [],
           completion: computeMultiAgentCompletion(subtasks)
         };
@@ -513,7 +543,22 @@ export function buildTaskDetail(task: TaskInfo, events: TaskEvent[]): TaskDetail
         break;
       }
       case "phase.started": {
-        if (!multiAgent) break;
+        if (!multiAgent) {
+          const subtasks: Record<string, MultiAgentSubtaskState> = Object.create(null);
+          multiAgent = {
+            phase: "planning",
+            maxConcurrency: task.multiAgentOptions?.maxConcurrency ?? 3,
+            mode: task.multiAgentOptions?.mode ?? "auto",
+            plan: null,
+            planConflicts: [],
+            planHistory: [],
+            runtimeConflicts: [],
+            subtasks,
+            agents: Object.create(null),
+            phases: [],
+            completion: computeMultiAgentCompletion(subtasks)
+          };
+        }
         const payload = event.payload as {
           phaseId: string;
           name: string;
@@ -680,9 +725,15 @@ export function buildTaskDetail(task: TaskInfo, events: TaskEvent[]): TaskDetail
       }
       case "agent.paused": {
         if (!multiAgent) break;
-        const payload = event.payload as { subtaskId: string };
+        const payload = event.payload as { subtaskId: string; agentRunId?: string };
         const subtask = multiAgent.subtasks[payload.subtaskId];
         if (subtask && subtask.status === "running") subtask.status = "paused";
+        const agentKey = payload.agentRunId ?? subtask?.agentRunId;
+        if (agentKey) {
+          const agent = multiAgent.agents[agentKey];
+          if (agent && agent.status === "running") agent.status = "paused";
+        }
+        multiAgent.completion = computeMultiAgentCompletion(multiAgent.subtasks);
         break;
       }
       case "agent.skipped": {
@@ -736,16 +787,50 @@ export function buildTaskDetail(task: TaskInfo, events: TaskEvent[]): TaskDetail
         if (multiAgent) {
           if (payload.status === "cancelled") {
             multiAgent.phase = "cancelled";
-            for (const sub of Object.values(multiAgent.subtasks)) {
-              if (sub.status === "running" || sub.status === "paused") sub.status = "cancelled";
-              else if (sub.status === "pending") sub.status = "skipped";
-            }
           } else if (payload.status === "completed") {
             multiAgent.phase = "completed";
           } else {
             multiAgent.phase = "failed";
+          }
+          if (payload.status !== "completed") {
             for (const sub of Object.values(multiAgent.subtasks)) {
-              if (sub.status === "running" || sub.status === "paused") sub.status = "failed";
+              if (sub.status === "running" || sub.status === "paused") {
+                sub.status = payload.status === "cancelled" ? "cancelled" : "failed";
+                sub.decision =
+                  sub.decision ??
+                  (payload.status === "cancelled" ? "cancelled" : (payload.status ?? "failed"));
+              } else if (sub.status === "pending") {
+                sub.status = "skipped";
+                sub.decision =
+                  sub.decision ??
+                  (payload.status === "cancelled" ? "cancelled" : (payload.status ?? "failed"));
+              } else {
+                continue;
+              }
+              sub.finishedAt = sub.finishedAt ?? event.ts;
+            }
+          }
+          for (const agent of Object.values(multiAgent.agents)) {
+            if (
+              agent.status === "pending" ||
+              agent.status === "running" ||
+              agent.status === "paused"
+            ) {
+              agent.status =
+                multiAgent.subtasks[agent.subtaskId]?.status ??
+                (payload.status === "cancelled" ? "cancelled" : "failed");
+              agent.finishedAt = agent.finishedAt ?? event.ts;
+            }
+          }
+          for (const phase of multiAgent.phases) {
+            if (phase.status === "running") {
+              phase.status =
+                payload.status === "completed"
+                  ? "completed"
+                  : payload.status === "cancelled"
+                    ? "cancelled"
+                    : "failed";
+              phase.finishedAt = phase.finishedAt ?? event.ts;
             }
           }
           multiAgent.completion = computeMultiAgentCompletion(multiAgent.subtasks);

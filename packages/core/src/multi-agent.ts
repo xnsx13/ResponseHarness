@@ -348,7 +348,21 @@ export function normalizeTargetPath(raw: string): string {
   return parts.join("/");
 }
 
-const SUBTASK_ID_PATTERN = /^[A-Za-z0-9_-]{1,48}$/;
+export const SUBTASK_ID_PATTERN = /^[A-Za-z0-9_-]{1,48}$/;
+
+/**
+ * Subtask ids become keys in plain-object state maps, so prototype-inherited
+ * names (e.g. `__proto__`, `constructor`, `toString`) must never be accepted.
+ */
+export function isSafeSubtaskId(id: string): boolean {
+  return (
+    SUBTASK_ID_PATTERN.test(id) &&
+    id !== "__proto__" &&
+    id !== "constructor" &&
+    id !== "prototype" &&
+    !Object.hasOwn(Object.prototype, id)
+  );
+}
 
 /** Kahn topological sort; throws config_invalid on cycles. */
 export function topologicalOrder(tasks: readonly PlannedSubtask[]): PlannedSubtask[] {
@@ -414,8 +428,11 @@ export function normalizeSubtasks(
   const seen = new Set<string>();
   const normalized: PlannedSubtask[] = inputs.map((input) => {
     const id = String(input.id ?? "").trim();
-    if (!SUBTASK_ID_PATTERN.test(id)) {
-      throw new HarnessError("config_invalid", `Invalid subtask id "${String(input.id)}".`);
+    if (!isSafeSubtaskId(id)) {
+      throw new HarnessError(
+        "config_invalid",
+        `Invalid or reserved subtask id "${String(input.id)}".`
+      );
     }
     if (seen.has(id)) {
       throw new HarnessError("config_invalid", `Duplicate subtask id "${id}".`);
@@ -431,22 +448,42 @@ export function normalizeSubtasks(
     const role = String(input.role ?? "").trim();
     registry.get(role);
     const dependsOn: string[] = Array.from(
-      new Set<string>((input.dependsOn ?? []).map((item: string) => item.trim()))
+      new Set<string>(
+        (Array.isArray(input.dependsOn) ? input.dependsOn : []).map((item: unknown) =>
+          String(item).trim()
+        )
+      )
     );
     const targetFiles: string[] = Array.from(
       new Set<string>(
-        (input.targetFiles ?? []).map((item: string) => normalizeTargetPath(String(item)))
+        (Array.isArray(input.targetFiles) ? input.targetFiles : []).map((item: unknown) =>
+          normalizeTargetPath(String(item))
+        )
       )
     );
-    const maxSteps =
-      input.maxSteps === undefined || input.maxSteps === null ? null : Math.floor(input.maxSteps);
+    let maxSteps: number | null = null;
+    if (input.maxSteps !== undefined && input.maxSteps !== null) {
+      if (typeof input.maxSteps !== "number" || !Number.isFinite(input.maxSteps)) {
+        throw new HarnessError(
+          "config_invalid",
+          `Subtask "${id}" maxSteps must be a finite number.`
+        );
+      }
+      maxSteps = Math.floor(input.maxSteps);
+    }
     if (maxSteps !== null && (maxSteps < 1 || maxSteps > 100)) {
       throw new HarnessError("config_invalid", `Subtask "${id}" maxSteps must be 1..100.`);
     }
-    const timeoutMs =
-      input.timeoutMs === undefined || input.timeoutMs === null
-        ? null
-        : Math.floor(input.timeoutMs);
+    let timeoutMs: number | null = null;
+    if (input.timeoutMs !== undefined && input.timeoutMs !== null) {
+      if (typeof input.timeoutMs !== "number" || !Number.isFinite(input.timeoutMs)) {
+        throw new HarnessError(
+          "config_invalid",
+          `Subtask "${id}" timeoutMs must be a finite number.`
+        );
+      }
+      timeoutMs = Math.floor(input.timeoutMs);
+    }
     if (timeoutMs !== null && (timeoutMs < 1_000 || timeoutMs > 3_600_000)) {
       throw new HarnessError("config_invalid", `Subtask "${id}" timeoutMs must be 1000..3600000.`);
     }
@@ -601,7 +638,11 @@ export class AgentOrchestrator {
   constructor(options: Partial<MultiAgentTaskOptions> = {}) {
     this.registry = new AgentRegistry(options.roles ?? []);
     const requested = options.maxConcurrency ?? DEFAULT_MULTI_AGENT_CONCURRENCY;
-    this.maxConcurrency = Math.max(1, Math.min(MAX_MULTI_AGENT_CONCURRENCY, Math.floor(requested)));
+    const finite =
+      typeof requested === "number" && Number.isFinite(requested)
+        ? requested
+        : DEFAULT_MULTI_AGENT_CONCURRENCY;
+    this.maxConcurrency = Math.max(1, Math.min(MAX_MULTI_AGENT_CONCURRENCY, Math.floor(finite)));
     this.mode = options.mode ?? "auto";
   }
 
