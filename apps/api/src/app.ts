@@ -21,6 +21,7 @@ import {
   type TaskInfo,
   type TaskOptions,
   type TaskState,
+  type WorkflowRunSummary,
   type WorkspaceInfo,
   extensionRefreshSchema,
   extensionToggleSchema,
@@ -124,6 +125,8 @@ const STATUS_BY_CODE: Record<ErrorCode, number> = {
   task_cancelled: 499,
   task_invalid_state: 409,
   task_checkpoint_invalid: 409,
+  workflow_step_failed: 500,
+  workflow_completion_failed: 500,
   internal: 500
 };
 
@@ -465,6 +468,37 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     return reply.code(204).send();
   });
 
+  app.get("/api/v1/config/workflows/:id/runs", async (request) => {
+    const workflow = store.getWorkflow(param(request, "id"));
+    if (!workflow) throw new HarnessError("not_found", "The workflow does not exist.");
+    const limitRaw = Number(queryValue(request, "limit") ?? 20);
+    const limit = Number.isFinite(limitRaw) ? Math.min(50, Math.max(1, Math.floor(limitRaw))) : 20;
+    const runs: WorkflowRunSummary[] = store
+      .listWorkflowRuns(workflow.id)
+      .slice(0, limit)
+      .map((task) => {
+        const detail = detailOf(task);
+        const workflowRun = detail.workflow;
+        return {
+          taskId: task.id,
+          sessionId: task.sessionId,
+          workspaceId: task.workspaceId,
+          workflowId: task.workflowId ?? workflow.id,
+          workflowName: task.workflowName ?? workflow.name,
+          workflowVersion: task.workflowVersion ?? workflow.version,
+          mode: workflowRun?.mode ?? "chain",
+          state: detail.state,
+          createdAt: task.createdAt,
+          startedAt: detail.startedAt ?? task.startedAt,
+          finishedAt: detail.finishedAt ?? task.finishedAt,
+          stepsCompleted:
+            workflowRun?.steps.filter((step) => step.status === "completed").length ?? 0,
+          stepsTotal: workflowRun?.steps.length ?? 0
+        };
+      });
+    return { runs };
+  });
+
   /* Stage 3 extensions: Skills / declarative plugins / MCP */
 
   app.get("/api/v1/extensions", async (request) => {
@@ -695,6 +729,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     const body = parseBody(createTaskSchema, request.body);
     await requireWorkspace(body.workspaceId);
     const resolvedAgent = config.resolveAgent(body.agentId);
+    const workflow = body.workflowId ? config.resolveWorkflow(body.workflowId) : null;
     const effectiveModelId = body.modelId ?? resolvedAgent.agent.modelId ?? null;
     await models.resolve(effectiveModelId);
 
@@ -720,7 +755,15 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
       modelId: effectiveModelId ?? models.defaultId(),
       agentId: resolvedAgent.agent.id,
       prompt: body.prompt,
-      budget: clampBudget(settings.budget, body.options)
+      budget: clampBudget(settings.budget, body.options),
+      ...(workflow === null
+        ? {}
+        : {
+            taskKind: "workflow" as const,
+            workflowId: workflow.id,
+            workflowName: workflow.name,
+            workflowVersion: workflow.version
+          })
     });
     await store.save();
     await runner.announceCreated(task);

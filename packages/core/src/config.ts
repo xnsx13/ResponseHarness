@@ -3,6 +3,9 @@ import { DEFAULT_SYSTEM_PROMPT } from "./agent.js";
 import type { ModelConfigInfo } from "./contracts.js";
 import type { ToolOrigin } from "./extensions.js";
 import type { RiskLevel, ToolExample } from "./types.js";
+import type { WorkflowConfig } from "./workflow.js";
+
+export * from "./workflow.js";
 
 /**
  * Stage 1 configuration domain. These types are shared by the API, the web
@@ -64,26 +67,6 @@ export interface ToolConfigRecord {
   /** An override may only raise the built-in risk level. */
   riskLevel?: RiskLevel;
   description?: string;
-  updatedAt: number;
-}
-
-export interface WorkflowStep {
-  id: string;
-  name: string;
-  description?: string;
-  agentId?: string | null;
-  promptId?: string | null;
-  dependsOn: string[];
-}
-
-export interface WorkflowConfig {
-  id: string;
-  name: string;
-  description: string;
-  version: number;
-  enabled: boolean;
-  steps: WorkflowStep[];
-  createdAt: number;
   updatedAt: number;
 }
 
@@ -254,104 +237,9 @@ export const toolConfigInputSchema = z
   })
   .strict();
 
-export const workflowStepInputSchema = z
-  .object({
-    id: z
-      .string()
-      .min(1)
-      .max(64)
-      .regex(/^[a-zA-Z0-9_-]+$/, "Step id must use letters, digits, '-' or '_'."),
-    name: z.string().trim().min(1).max(100),
-    description: z.string().max(500).optional(),
-    agentId: z.string().min(1).max(200).nullable().optional(),
-    promptId: z.string().min(1).max(200).nullable().optional(),
-    dependsOn: z.array(z.string().min(1).max(64)).max(100).optional()
-  })
-  .strict();
-
-export const workflowConfigInputSchema = z
-  .object({
-    name: z.string().trim().min(1).max(100),
-    description: z.string().max(500).optional(),
-    version: z.number().int().min(1).max(1_000_000).optional(),
-    enabled: z.boolean().optional(),
-    steps: z.array(workflowStepInputSchema).min(1).max(100)
-  })
-  .strict();
-
 export type PromptConfigInput = z.infer<typeof promptConfigInputSchema>;
 export type AgentConfigInput = z.infer<typeof agentConfigInputSchema>;
 export type ToolConfigInput = z.infer<typeof toolConfigInputSchema>;
-export type WorkflowConfigInput = z.infer<typeof workflowConfigInputSchema>;
-
-/** Validates step ids, dependencies, cycles and optional agent/prompt references. */
-export function validateWorkflowDefinition(
-  workflow: Pick<WorkflowConfig, "steps">,
-  refs: { agentIds?: ReadonlySet<string>; promptIds?: ReadonlySet<string> } = {}
-): ConfigValidationIssue[] {
-  const issues: ConfigValidationIssue[] = [];
-  const ids = new Set<string>();
-  for (const [index, step] of workflow.steps.entries()) {
-    if (ids.has(step.id)) {
-      issues.push({ path: `steps.${index}.id`, message: `Duplicate step id "${step.id}".` });
-    }
-    ids.add(step.id);
-  }
-  for (const [index, step] of workflow.steps.entries()) {
-    for (const dependency of step.dependsOn) {
-      if (!ids.has(dependency)) {
-        issues.push({
-          path: `steps.${index}.dependsOn`,
-          message: `Step "${step.id}" depends on unknown step "${dependency}".`
-        });
-      }
-      if (dependency === step.id) {
-        issues.push({
-          path: `steps.${index}.dependsOn`,
-          message: `Step "${step.id}" cannot depend on itself.`
-        });
-      }
-    }
-    if (step.agentId && refs.agentIds && !refs.agentIds.has(step.agentId)) {
-      issues.push({
-        path: `steps.${index}.agentId`,
-        message: `Step "${step.id}" references unknown agent "${step.agentId}".`
-      });
-    }
-    if (step.promptId && refs.promptIds && !refs.promptIds.has(step.promptId)) {
-      issues.push({
-        path: `steps.${index}.promptId`,
-        message: `Step "${step.id}" references unknown prompt "${step.promptId}".`
-      });
-    }
-  }
-
-  const visiting = new Set<string>();
-  const visited = new Set<string>();
-  const byId = new Map(workflow.steps.map((step) => [step.id, step]));
-  const visit = (id: string): boolean => {
-    if (visiting.has(id)) return false;
-    if (visited.has(id)) return true;
-    visiting.add(id);
-    const step = byId.get(id);
-    for (const dependency of step?.dependsOn ?? []) {
-      if (byId.has(dependency) && !visit(dependency)) return false;
-    }
-    visiting.delete(id);
-    visited.add(id);
-    return true;
-  };
-  for (const step of workflow.steps) {
-    if (!visit(step.id)) {
-      issues.push({
-        path: "steps",
-        message: `Workflow contains a dependency cycle involving "${step.id}".`
-      });
-      break;
-    }
-  }
-  return issues;
-}
 
 export function emptyConfigCenter(): ConfigCenterData {
   return {

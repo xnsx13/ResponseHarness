@@ -12,11 +12,19 @@ import type {
   RiskLevel,
   ToolConfigView,
   WorkflowConfig,
-  WorkflowConfigInput
+  WorkflowConfigInput,
+  WorkflowFailurePolicy,
+  WorkflowMode,
+  WorkflowRunSummary
 } from "@response-harness/core";
 import { api } from "../api/client";
 import { describeError } from "../state/store";
 import { toast } from "../lib/toast";
+import {
+  WORKFLOW_FAILURE_POLICY_LABELS,
+  WORKFLOW_MODE_LABELS,
+  WORKFLOW_RUN_STATE_LABELS
+} from "../lib/workflow";
 import { Icon } from "./Icons";
 
 type Tab = "prompts" | "agents" | "tools" | "workflows" | "extensions";
@@ -47,8 +55,26 @@ interface WorkflowForm {
   description: string;
   version: string;
   enabled: boolean;
+  mode: WorkflowMode;
+  failurePolicy: WorkflowFailurePolicy;
+  maxConcurrency: string;
+  requiredSteps: string;
+  optimizerStepId: string;
+  evaluatorStepId: string;
+  maxIterations: string;
+  passContains: string;
   steps: string;
 }
+
+const WORKFLOW_MODE_VALUES: WorkflowMode[] = [
+  "chain",
+  "parallel",
+  "routing",
+  "orchestrator_workers",
+  "evaluator_optimizer"
+];
+
+const WORKFLOW_FAILURE_VALUES: WorkflowFailurePolicy[] = ["fail_fast", "continue"];
 
 const EMPTY_PROMPT: PromptForm = {
   name: "",
@@ -76,7 +102,34 @@ const EMPTY_WORKFLOW: WorkflowForm = {
   description: "",
   version: "1",
   enabled: true,
-  steps: JSON.stringify([{ id: "inspect", name: "Inspect project", dependsOn: [] }], null, 2)
+  mode: "chain",
+  failurePolicy: "fail_fast",
+  maxConcurrency: "",
+  requiredSteps: "",
+  optimizerStepId: "",
+  evaluatorStepId: "",
+  maxIterations: "3",
+  passContains: "PASS",
+  steps: JSON.stringify(
+    [
+      {
+        id: "prepare",
+        name: "Prepare input",
+        kind: "deterministic",
+        template: "{{input}}",
+        dependsOn: []
+      },
+      {
+        id: "work",
+        name: "Work on task",
+        kind: "agent",
+        instruction: "Use the prepared input:\n{{steps.prepare.output}}",
+        dependsOn: ["prepare"]
+      }
+    ],
+    null,
+    2
+  )
 };
 
 const TABS: Array<{ id: Tab; label: string }> = [
@@ -154,8 +207,9 @@ export function ConfigurationCenter({ workspaceId }: { workspaceId?: string }) {
       </div>
       <p className="settings-note">
         统一管理 Prompt、Agent、Tool、Workflow 与受控扩展。配置保存在本机；API Key
-        仍由独立密钥存储保存， 不会出现在任何配置响应中。Workflow 本阶段只定义和校验，不执行多 Agent
-        流程。
+        仍由独立密钥存储保存， 不会出现在任何配置响应中。Workflow
+        支持串行链、受控并行、条件路由、编排者-工作者与评估-优化循环，可按步骤执行并在任务中暂停、恢复或取消；不实现多
+        Agent 协作。
       </p>
 
       <div className="config-summary">
@@ -694,6 +748,9 @@ function WorkflowSection({
   const [form, setForm] = useState<WorkflowForm>(EMPTY_WORKFLOW);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [runsFor, setRunsFor] = useState<string | null>(null);
+  const [runs, setRuns] = useState<WorkflowRunSummary[]>([]);
+  const [runsLoading, setRunsLoading] = useState(false);
 
   const start = (workflow?: WorkflowConfig) => {
     setForm(
@@ -703,12 +760,43 @@ function WorkflowSection({
             description: workflow.description,
             version: String(workflow.version),
             enabled: workflow.enabled,
+            mode: workflow.mode ?? "chain",
+            failurePolicy: workflow.failurePolicy ?? "fail_fast",
+            maxConcurrency:
+              workflow.maxConcurrency === undefined ? "" : String(workflow.maxConcurrency),
+            requiredSteps: (workflow.requiredSteps ?? []).join(", "),
+            optimizerStepId: workflow.loop?.optimizerStepId ?? "",
+            evaluatorStepId: workflow.loop?.evaluatorStepId ?? "",
+            maxIterations: String(workflow.loop?.maxIterations ?? 3),
+            passContains: workflow.loop?.passContains ?? "PASS",
             steps: JSON.stringify(workflow.steps, null, 2)
           }
         : EMPTY_WORKFLOW
     );
     setEditingId(workflow?.id ?? "new");
     setError(null);
+  };
+
+  const loadRuns = async (workflowId: string) => {
+    setRunsFor(workflowId);
+    setRunsLoading(true);
+    try {
+      const response = await api.workflowRuns(workflowId);
+      setRuns(response.runs);
+    } catch (loadError) {
+      toast(`运行历史加载失败：${describeError(loadError)}`);
+      setRuns([]);
+    } finally {
+      setRunsLoading(false);
+    }
+  };
+
+  const toggleRuns = (workflow: WorkflowConfig) => {
+    if (runsFor === workflow.id) {
+      setRunsFor(null);
+      return;
+    }
+    void loadRuns(workflow.id);
   };
 
   const save = async () => {
@@ -722,17 +810,46 @@ function WorkflowSection({
     }
     setSaving(true);
     try {
+      const requiredSteps = form.requiredSteps
+        .split(",")
+        .map((item) => item.trim())
+        .filter((item) => item !== "");
       const body: WorkflowConfigInput = {
         name: form.name.trim(),
         description: form.description.trim(),
         version: Number(form.version) || 1,
         enabled: form.enabled,
+        mode: form.mode,
+        failurePolicy: form.failurePolicy,
+        ...(form.maxConcurrency.trim() === ""
+          ? editingId === "new"
+            ? {}
+            : { maxConcurrency: null }
+          : { maxConcurrency: Number(form.maxConcurrency) }),
+        ...(requiredSteps.length === 0
+          ? editingId === "new"
+            ? {}
+            : { requiredSteps: null }
+          : { requiredSteps }),
+        ...(form.mode === "evaluator_optimizer"
+          ? {
+              loop: {
+                optimizerStepId: form.optimizerStepId.trim(),
+                evaluatorStepId: form.evaluatorStepId.trim(),
+                maxIterations: Number(form.maxIterations) || 3,
+                passContains: form.passContains.trim() || "PASS"
+              }
+            }
+          : editingId === "new"
+            ? {}
+            : { loop: null }),
         steps: steps as WorkflowConfigInput["steps"]
       };
       if (editingId === "new") await api.createWorkflow(body);
       else if (editingId) await api.updateWorkflow(editingId, body);
       setEditingId(null);
       await refresh();
+      if (runsFor !== null) void loadRuns(runsFor);
       toast("Workflow 已保存");
     } catch (saveError) {
       setError(describeError(saveError));
@@ -745,6 +862,7 @@ function WorkflowSection({
     if (!window.confirm(`删除 Workflow「${workflow.name}」？`)) return;
     try {
       await api.deleteWorkflow(workflow.id);
+      if (runsFor === workflow.id) setRunsFor(null);
       await refresh();
       toast("Workflow 已删除");
     } catch (removeError) {
@@ -762,31 +880,64 @@ function WorkflowSection({
         </button>
       </div>
       <p className="settings-note">
-        本阶段只保存并校验步骤与依赖，不执行 Workflow，也不实现多 Agent 调度。步骤字段：
-        id、name、description、agentId、promptId、dependsOn。
+        步骤可复用 Agent（复用统一工具权限、审批、预算与事件日志）或使用确定性模板 （0
+        次模型调用），模板变量支持 {"{{input}}"}、{"{{feedback}}"}、{"{{steps.<id>.output}}"} 与{" "}
+        {"{{steps.<id>.status}}"}；路由与失败策略决策、循环轮次和汇总结果会写入任务事件与检查点。
       </p>
       <ul className="config-list">
         {snapshot.workflows.map((workflow) => (
-          <li key={workflow.id} className="config-item">
-            <div>
-              <strong>{workflow.name}</strong> <span className="chip">v{workflow.version}</span>
-              {!workflow.enabled ? <span className="chip">已禁用</span> : null}
-              <div className="model-meta">
-                {workflow.steps.length} 个步骤 · {workflow.description || "无描述"}
+          <li key={workflow.id} className="config-item workflow-config-item">
+            <div className="config-item-row">
+              <div>
+                <strong>{workflow.name}</strong> <span className="chip">v{workflow.version}</span>
+                <span className="chip">{WORKFLOW_MODE_LABELS[workflow.mode ?? "chain"]}</span>
+                <span className="chip">
+                  {WORKFLOW_FAILURE_POLICY_LABELS[workflow.failurePolicy ?? "fail_fast"]}
+                </span>
+                {!workflow.enabled ? <span className="chip">已禁用</span> : null}
+                <div className="model-meta">
+                  {workflow.steps.length} 个步骤 · 并发上限 {workflow.maxConcurrency ?? "默认"} ·{" "}
+                  {workflow.description || "无描述"}
+                </div>
+              </div>
+              <div className="model-actions">
+                <button type="button" className="button" onClick={() => toggleRuns(workflow)}>
+                  {runsFor === workflow.id ? "收起运行" : "历史运行"}
+                </button>
+                <button type="button" className="button" onClick={() => start(workflow)}>
+                  编辑
+                </button>
+                <button
+                  type="button"
+                  className="button button-danger"
+                  onClick={() => void remove(workflow)}
+                >
+                  删除
+                </button>
               </div>
             </div>
-            <div className="model-actions">
-              <button type="button" className="button" onClick={() => start(workflow)}>
-                编辑
-              </button>
-              <button
-                type="button"
-                className="button button-danger"
-                onClick={() => void remove(workflow)}
-              >
-                删除
-              </button>
-            </div>
+            {runsFor === workflow.id ? (
+              <div className="workflow-runs">
+                {runsLoading ? (
+                  <p className="workflow-runs-empty">加载运行历史…</p>
+                ) : runs.length === 0 ? (
+                  <p className="workflow-runs-empty">暂无运行记录。</p>
+                ) : (
+                  <ul>
+                    {runs.map((run) => (
+                      <li key={run.taskId} className="workflow-run-item">
+                        <time>{new Date(run.createdAt).toLocaleString()}</time>
+                        <span className="chip">{WORKFLOW_MODE_LABELS[run.mode]}</span>
+                        <span>{WORKFLOW_RUN_STATE_LABELS[run.state] ?? run.state}</span>
+                        <span>
+                          {run.stepsCompleted}/{run.stepsTotal} 步
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            ) : null}
           </li>
         ))}
         {snapshot.workflows.length === 0 ? (
@@ -834,10 +985,101 @@ function WorkflowSection({
               <span>启用</span>
             </label>
           </div>
+          <div className="field-row">
+            <label className="field">
+              <span>执行模式</span>
+              <select
+                value={form.mode}
+                onChange={(event) => setForm({ ...form, mode: event.target.value as WorkflowMode })}
+              >
+                {WORKFLOW_MODE_VALUES.map((mode) => (
+                  <option key={mode} value={mode}>
+                    {WORKFLOW_MODE_LABELS[mode]}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="field">
+              <span>失败策略</span>
+              <select
+                value={form.failurePolicy}
+                onChange={(event) =>
+                  setForm({
+                    ...form,
+                    failurePolicy: event.target.value as WorkflowFailurePolicy
+                  })
+                }
+              >
+                {WORKFLOW_FAILURE_VALUES.map((policy) => (
+                  <option key={policy} value={policy}>
+                    {WORKFLOW_FAILURE_POLICY_LABELS[policy]}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <div className="field-row">
+            <label className="field">
+              <span>并发上限（留空使用模式默认值）</span>
+              <input
+                value={form.maxConcurrency}
+                inputMode="numeric"
+                placeholder="1-8"
+                onChange={(event) => setForm({ ...form, maxConcurrency: event.target.value })}
+              />
+            </label>
+            <label className="field">
+              <span>必选步骤（逗号分隔，留空表示全部）</span>
+              <input
+                value={form.requiredSteps}
+                onChange={(event) => setForm({ ...form, requiredSteps: event.target.value })}
+              />
+            </label>
+          </div>
+          {form.mode === "evaluator_optimizer" ? (
+            <>
+              <div className="field-row">
+                <label className="field">
+                  <span>优化者步骤 ID</span>
+                  <input
+                    value={form.optimizerStepId}
+                    onChange={(event) => setForm({ ...form, optimizerStepId: event.target.value })}
+                  />
+                </label>
+                <label className="field">
+                  <span>评估者步骤 ID</span>
+                  <input
+                    value={form.evaluatorStepId}
+                    onChange={(event) => setForm({ ...form, evaluatorStepId: event.target.value })}
+                  />
+                </label>
+              </div>
+              <div className="field-row">
+                <label className="field">
+                  <span>最大迭代次数（1-10）</span>
+                  <input
+                    value={form.maxIterations}
+                    inputMode="numeric"
+                    onChange={(event) => setForm({ ...form, maxIterations: event.target.value })}
+                  />
+                </label>
+                <label className="field">
+                  <span>通过关键字</span>
+                  <input
+                    value={form.passContains}
+                    onChange={(event) => setForm({ ...form, passContains: event.target.value })}
+                  />
+                </label>
+              </div>
+            </>
+          ) : null}
           <label className="field">
-            <span>步骤 JSON</span>
+            <span>
+              步骤
+              JSON（id、name、kind、instruction、template、role、when、dependsOn、maxRetries、timeoutMs、maxSteps、agentId、promptId、modelId）
+            </span>
             <textarea
-              rows={10}
+              rows={12}
               value={form.steps}
               onChange={(event) => setForm({ ...form, steps: event.target.value })}
             />

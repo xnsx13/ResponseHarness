@@ -49,9 +49,9 @@
 
 ### 3.2 Windows CI 与 PR 记录
 
-- 当前状态：**ACCEPTANCE_READY**（以普通新提交从 `IN_PROGRESS` 更新，未 amend、未 force push；仍未合并，等待负责人验收）。
+- 当前状态：**ACCEPTED**（负责人已确认验收并授权合并，已通过普通 Merge Commit `422a38576035bda19eed5c79ba1d12b68a694210` 合并至 `main`；详见文末“验收与合并附记”。以下保留验收阶段历史记录）。
 - `main` Stage 4 合并后基线 CI：run `51812200743` success。
-- Stage 5 PR：[#7](https://github.com/xnsx13/ResponseHarness/pull/7)（目标 `main`，状态 **OPEN**，`mergeable: MERGEABLE`）。
+- Stage 5 PR：[#7](https://github.com/xnsx13/ResponseHarness/pull/7)（目标 `main`；验收阶段保持 **OPEN**，后经负责人明确授权以普通 Merge Commit 合并，状态 **MERGED**）。
 - Stage 5 分支 Windows CI run（实现提交 `1b32ba259022e219206c07098552182495364fbc`）：run [`51818931116`](https://github.com/xnsx13/ResponseHarness/actions/runs/51818931116) **success**，job `Windows 22 / test and package` 全部步骤 success（锁定依赖安装、Test、Typecheck、Format check、Web 构建、Windows 安装包构建与校验、安装/启动/验证/卸载、产物上传）。
 - 最终 `ACCEPTANCE_READY` 文档提交 Head 与对应 Windows CI run：按阶段验收规则在最终文档提交上重新触发 `workflow_dispatch` 并验证通过，最终精确 SHA 与 run ID 记录于 PR #7 描述与负责人验收汇报中（可通过 `gh pr view 7 -R xnsx13/ResponseHarness --json headRefOid` 与 Actions 运行 `headSha` 一一核对）。
 
@@ -70,10 +70,18 @@
 - 不支持 MCP `sampling`/`roots`（服务端反向请求统一 `-32601`）；不支持交互式 OAuth Authorization Code + PKCE 浏览器流程（已支持 Bearer 与 client-credentials）。
 - 真实第三方公网 MCP 服务 E2E、浏览器自动化 UI E2E 未执行；真实 DeepSeek/OpenAI E2E 仍受 B14（无可用 Key）阻塞。
 - **MCP 不是安全沙箱**：stdio 子进程与文件系统/全局网络出口隔离属 Stage 9。`mcp-network.ts` 仅为 MCP 传输层局部出口控制，矩阵 `G55` 保持 `MISSING`。
-- 矩阵状态：`E42` 保持 `PARTIAL`（未合并 + 上述协议/真实生态缺口）；`E43` 保持 `PARTIAL`（缺 Stage 9 沙箱与真实生态 E2E）；`AR3`/`AR4` 保持 `PARTIAL`（MCP 延伸在 Stage 5 分支未合并，且缺真实生态 E2E）；`AR7` 保持 `PARTIAL`（MCP 不可信输出边界已实现于分支，OS 沙箱/全局网络隔离待 Stage 9）。矩阵总计数保持 **DONE 24、PARTIAL 28、MISSING 20、BLOCKED 2、NEEDS_CONFIRMATION 1** 不变。
+- 验收阶段（2026-12-26，Stage 6 矩阵同步前）矩阵状态：`E42` 保持 `PARTIAL`（上述协议/真实生态缺口）；`E43` 保持 `PARTIAL`（缺 Stage 9 沙箱与真实生态 E2E）；`AR3`/`AR4` 保持 `PARTIAL`（MCP 延伸在 Stage 5 分支未合并，且缺真实生态 E2E）；`AR7` 保持 `PARTIAL`（MCP 不可信输出边界已实现于分支，OS 沙箱/全局网络隔离待 Stage 9）。矩阵总计数保持 **DONE 24、PARTIAL 28、MISSING 20、BLOCKED 2、NEEDS_CONFIRMATION 1** 不变。
 
 ## 6. Git 与流程合规
 
 - 仅在独立分支 `feature/stage5-mcp-enhancements` 提交与推送；`main` 不含直接开发提交。
 - 历史 PR 合并均为负责人授权后的普通 Merge Commit；本阶段 PR 保持 OPEN，绝不自动合并、不 force push、不重写历史、不创建 Tag/Release。
-- Stage 4 已验收合并（PR #6 Merge `e2b4d12`，`main` CI run `51812200743` success，负责人确认）；Stage 6–13 未开始。
+- Stage 4 已验收合并（PR #6 Merge `e2b4d12`，`main` CI run `51812200743` success，负责人确认）；Stage 5 已验收合并（本阶段，PR #7 Merge `422a385`，`main` CI run `51974873665` success）；负责人确认后已按授权启动 Stage 6，Stage 7–13 仍未开始。
+
+## 验收与合并附记（2026-12-27，状态：ACCEPTED）
+
+- 负责人验收原话：“确认 Stage 5 验收通过，开始 Stage 6”。
+- 合并方式：负责人明确授权后的普通 Merge Commit `422a38576035bda19eed5c79ba1d12b68a694210`（2026-12-26T16:24:00Z，父提交 `5a600c4` 与 `a959f6f`），未使用 Squash、未 Force Push、未重写历史、未创建 Tag/Release。
+- PR #7（`feature/stage5-mcp-enhancements` → `main`）已合并；合并前 PR Head 为 `a959f6f4f9a7776ae708b4387c1584484bec72bc`。
+- `main` 合并后 Windows CI：run `51974873665` **success**。
+- Stage 5 为最终状态 **ACCEPTED**；本报告上方“验收阶段”正文保留为历史记录。Stage 6 已按授权在独立分支 `feature/stage6-workflow-engine` 开发（未合并）；矩阵于 Stage 6 同步后计数更新为 DONE 24、PARTIAL 30、MISSING 18、BLOCKED 2、NEEDS_CONFIRMATION 1（详见 `docs/MASTER_REQUIREMENTS_MATRIX.md` 与 `docs/PROJECT_COMPLETION_TRACKER.md`）。Stage 7–13 保持 NOT_STARTED。
