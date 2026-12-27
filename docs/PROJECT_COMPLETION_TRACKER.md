@@ -1,31 +1,32 @@
 # PROJECT_COMPLETION_TRACKER
 
-> 项目进度跟踪器（Stage 7 分支开发版本）。本文件只记录已核实的工程状态；Stage 1–6 已合并验收（ACCEPTED），Stage 7 在独立分支开发（IN_PROGRESS，未合并），Stage 8–13 保持未开始（NOT_STARTED）。
+> 项目进度跟踪器（Stage 7 分支验收阶段版本）。本文件只记录已核实的工程状态；Stage 1–6 已合并验收（ACCEPTED），Stage 7 处于独立分支 PR #9 验收阶段（ACCEPTANCE_READY，未合并），Stage 8–13 保持未开始（NOT_STARTED）。
 
 - 更新日期：2026-12-27
 - 仓库：`xnsx13/ResponseHarness`（本地工作区 `H:\harness\response-harness`）
 - `main` 基线：`beb5e31b2a9071c83759f5f2bde05e3912d85f75`（2026-12-27，Stage 6 PR #8 普通 Merge Commit；`main` Windows CI run `52118004479` success）
 - 当前阶段：Stage 7 — Multi-Agent 多智能体系统
 - 当前分支：`feature/stage7-multi-agent`（从 `main@beb5e31` 创建，未合并）
-- 当前状态：**IN_PROGRESS**（负责人指令“验收通过继续执行下一阶段”确认 Stage 6 验收并启动 Stage 7；本地实现与全量测试已完成，Commit 1 提交与分支 Windows CI 通过后进入验收交付；在负责人明确授权合并与单独确认验收前不得合入 `main`）
+- Stage 7 PR：[#9](https://github.com/xnsx13/ResponseHarness/pull/9)（目标 `main`，状态 OPEN、`mergeable: MERGEABLE`；仅负责人明确授权后才可合并）
+- 当前状态：**ACCEPTANCE_READY**（PR #9 验收阶段，未合并；Commit 1 `298e2fcd87f360860dcbe80b05bb5a73b6cefb69` 分支 Windows CI run `52129768083` success；Commit 2 为仅文档状态同步，其精确 Head 与 CI run 见 PR #9 描述与验收汇报；在负责人明确授权合并与单独确认验收前不得合入 `main`）
 
 ## 1. 阶段进度总览
 
-| 阶段     | 名称                                 | 状态                  | 证据 / 备注                                                                                                                                                                                                                                                                                                   |
-| -------- | ------------------------------------ | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Stage 1  | 基础骨架与配置中心                   | ACCEPTED（已合并）    | 配置定义/校验与持久化；PR #2 Merge `85720df`                                                                                                                                                                                                                                                                  |
-| Stage 2  | Runtime 引擎与任务协议               | ACCEPTED（已合并）    | 任务生命周期/事件日志/SSE/审批/检查点 v1；PR #4 Merge `b24ea75`                                                                                                                                                                                                                                               |
-| Stage 3  | 扩展基础（Skills/Plugins/MCP stdio） | ACCEPTED（已合并）    | PR #5 Merge `b5ff542`；`main` Windows CI run `50509447563` success                                                                                                                                                                                                                                            |
-| Stage 4  | Plugins 插件系统增强                 | ACCEPTED（已合并）    | PR #6 Merge Commit `e2b4d12`；`main` Windows CI run `51812200743` success                                                                                                                                                                                                                                     |
-| Stage 5  | MCP 集成系统增强                     | ACCEPTED（已合并）    | PR #7 Merge Commit `422a38576035bda19eed5c79ba1d12b68a694210`；`main` Windows CI run `51974873665` success                                                                                                                                                                                                    |
-| Stage 6  | Workflow 工作流引擎                  | ACCEPTED（已合并）    | 负责人授权“开始合并PR#8”后普通 Merge Commit `beb5e31b2a9071c83759f5f2bde05e3912d85f75`（父提交 `422a385` 与 `ba85000`，2026-12-27T13:48:22Z）；合并前最终 Head `ba85000` 分支 Windows CI run `52117260395` success；`main` Windows CI run `52118004479` success；随后负责人单独确认“验收通过继续执行下一阶段” |
-| Stage 7  | Multi-Agent 多智能体系统             | IN_PROGRESS（未合并） | 独立分支 `feature/stage7-multi-agent`；实现 `AgentRegistry`/`AgentOrchestrator`、Planner 确认/修改/拒绝、15 类事件、检查点 v3、预算/权限/写协调与 `MultiAgentPanel`；新增 19 项测试；精确提交与 CI 证据见第 4 节                                                                                              |
-| Stage 8  | Memory 记忆系统                      | NOT_STARTED           | 不提前实现（含 Context Engine 压缩/摘要、长期记忆）                                                                                                                                                                                                                                                           |
-| Stage 9  | Sandbox 安全执行环境                 | NOT_STARTED           | 不提前实现；MCP/Plugin/子 Agent 均不等于安全沙箱                                                                                                                                                                                                                                                              |
-| Stage 10 | DSH-Purge 内置功能套件               | NOT_STARTED           | 不提前实现                                                                                                                                                                                                                                                                                                    |
-| Stage 11 | Codex 级 Windows 桌面工作台          | NOT_STARTED           | 不提前实现（Stage 7 面板仅提供基础审查/树/时间线视图）                                                                                                                                                                                                                                                        |
-| Stage 12 | Docker、自托管与部署体系             | NOT_STARTED           | 不提前实现                                                                                                                                                                                                                                                                                                    |
-| Stage 13 | 稳定性、正式发布与开源生态           | NOT_STARTED           | 不提前实现                                                                                                                                                                                                                                                                                                    |
+| 阶段     | 名称                                 | 状态                                     | 证据 / 备注                                                                                                                                                                                                                                                                                                            |
+| -------- | ------------------------------------ | ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Stage 1  | 基础骨架与配置中心                   | ACCEPTED（已合并）                       | 配置定义/校验与持久化；PR #2 Merge `85720df`                                                                                                                                                                                                                                                                           |
+| Stage 2  | Runtime 引擎与任务协议               | ACCEPTED（已合并）                       | 任务生命周期/事件日志/SSE/审批/检查点 v1；PR #4 Merge `b24ea75`                                                                                                                                                                                                                                                        |
+| Stage 3  | 扩展基础（Skills/Plugins/MCP stdio） | ACCEPTED（已合并）                       | PR #5 Merge `b5ff542`；`main` Windows CI run `50509447563` success                                                                                                                                                                                                                                                     |
+| Stage 4  | Plugins 插件系统增强                 | ACCEPTED（已合并）                       | PR #6 Merge Commit `e2b4d12`；`main` Windows CI run `51812200743` success                                                                                                                                                                                                                                              |
+| Stage 5  | MCP 集成系统增强                     | ACCEPTED（已合并）                       | PR #7 Merge Commit `422a38576035bda19eed5c79ba1d12b68a694210`；`main` Windows CI run `51974873665` success                                                                                                                                                                                                             |
+| Stage 6  | Workflow 工作流引擎                  | ACCEPTED（已合并）                       | 负责人授权“开始合并PR#8”后普通 Merge Commit `beb5e31b2a9071c83759f5f2bde05e3912d85f75`（父提交 `422a385` 与 `ba85000`，2026-12-27T13:48:22Z）；合并前最终 Head `ba85000` 分支 Windows CI run `52117260395` success；`main` Windows CI run `52118004479` success；随后负责人单独确认“验收通过继续执行下一阶段”          |
+| Stage 7  | Multi-Agent 多智能体系统             | ACCEPTANCE_READY（PR #9 验收中，未合并） | 独立分支 `feature/stage7-multi-agent`；PR [#9](https://github.com/xnsx13/ResponseHarness/pull/9) OPEN、MERGEABLE；Commit 1 `298e2fcd87f360860dcbe80b05bb5a73b6cefb69` 分支 Windows CI run `52129768083` success（全部步骤通过）；实现、Web UI、19 项新测试与文档见下文；Commit 2 精确 Head 与 CI 证据见 4.5 与 PR 描述 |
+| Stage 8  | Memory 记忆系统                      | NOT_STARTED                              | 不提前实现（含 Context Engine 压缩/摘要、长期记忆）                                                                                                                                                                                                                                                                    |
+| Stage 9  | Sandbox 安全执行环境                 | NOT_STARTED                              | 不提前实现；MCP/Plugin/子 Agent 均不等于安全沙箱                                                                                                                                                                                                                                                                       |
+| Stage 10 | DSH-Purge 内置功能套件               | NOT_STARTED                              | 不提前实现                                                                                                                                                                                                                                                                                                             |
+| Stage 11 | Codex 级 Windows 桌面工作台          | NOT_STARTED                              | 不提前实现（Stage 7 面板仅提供基础审查/树/时间线视图）                                                                                                                                                                                                                                                                 |
+| Stage 12 | Docker、自托管与部署体系             | NOT_STARTED                              | 不提前实现                                                                                                                                                                                                                                                                                                             |
+| Stage 13 | 稳定性、正式发布与开源生态           | NOT_STARTED                              | 不提前实现                                                                                                                                                                                                                                                                                                             |
 
 ## 2. 需求矩阵统计（`docs/MASTER_REQUIREMENTS_MATRIX.md`）
 
@@ -76,28 +77,29 @@
 
 - `pnpm test`：21 个测试文件，343 项（342 通过，1 跳过）；Stage 1–6 既有测试无回归；`tests/multi-agent-stage7.test.ts` 19 项全部通过。
 - `pnpm typecheck`：根 `tsconfig.json` 与 `apps/web/tsconfig.json` 均通过。
-- `format:check`、`pnpm build`、`pnpm --filter @response-harness/desktop bundle`：提交前全部执行并通过（结果随 Commit 1 CI 一并复核）。
+- `pnpm format:check`：通过（修改的 Markdown 文档另经 `prettier --check` 校验通过）。
+- `pnpm build` 与 `pnpm --filter @response-harness/desktop bundle`：通过（Web 生产构建与 `dist/main.cjs`/`dist/preload.cjs` 生成成功）。
 
 ### 4.5 分支、PR 与 CI 证据
 
-- Stage 7 Commit 1（IN_PROGRESS，代码 + 测试 + 架构文档）：SHA 与 `workflow_dispatch` 分支 Windows CI run ID 在推送后记录于 PR 描述及负责人汇报。
-- Stage 7 Commit 2（ACCEPTANCE_READY，仅文档状态同步）：SHA 与对应精确 `headSha` 的分支 Windows CI run ID 在推送后记录于 PR 描述及负责人汇报。
+- PR：[#9](https://github.com/xnsx13/ResponseHarness/pull/9)（`feature/stage7-multi-agent` → `main`，状态 OPEN、`mergeable: MERGEABLE`）。
+- Stage 7 Commit 1（IN_PROGRESS，代码 + 测试 + 文档）：`298e2fcd87f360860dcbe80b05bb5a73b6cefb69`；`workflow_dispatch` 分支 Windows CI run [`52129768083`](https://github.com/xnsx13/ResponseHarness/actions/runs/52129768083) **success**，`headSha` 精确等于 `298e2fcd87f360860dcbe80b05bb5a73b6cefb69`，`Windows 22 / test and package` 全部步骤（Test、Typecheck、Format check、Build web assets、Build Windows installers、Verify installer artifacts、Install/start/verify/uninstall 等）通过。
+- Stage 7 Commit 2（ACCEPTANCE_READY，仅文档状态同步）：精确 SHA 与在其之上重新触发并核对 `headSha` 的 `workflow_dispatch` Windows CI run ID 记录于 PR #9 描述与负责人验收汇报（文档状态仅在 CI 全绿后交付验收）。
 
 ## 5. 已知限制与尚未完成项
 
-- Stage 7 尚未合并至 `main`；在负责人明确授权合并与单独确认验收前保持 `IN_PROGRESS`/`ACCEPTANCE_READY`（PR OPEN）。
+- Stage 7 尚未合并至 `main`；PR #9 当前为 `ACCEPTANCE_READY`（OPEN），在负责人明确授权合并与单独确认验收前绝不合并，状态也绝不写为 `ACCEPTED`。
 - 金额成本预算未实现（矩阵 H64 保持 MISSING）；模型规划失败回退确定性计划，子 Agent 间无点对点消息协商（仅上游完成产物注入）。
 - C20 仅覆盖多智能体任务的计划审查，通用单 Agent Loop 前置 Planner 未接入；C21 Context Engine、C23 结构化测试运行器、C28 测试摘要仍未完成。
 - 无浏览器 UI E2E；Stage 11 完整 Agent 树工作台与交接包/不可逆操作账本留待后续阶段；MCP 与 Plugin 与子 Agent 编排均不是安全沙箱（Stage 9）。
 
 ## 6. 下一步门禁
 
-1. 完成本地全部验证并提交 Commit 1，推送 `feature/stage7-multi-agent`、创建目标为 `main` 的 PR（保持 OPEN、MERGEABLE），对 Commit 1 触发 Windows CI `workflow_dispatch` 并核对 `headSha` 全绿。
-2. 提交仅修改文档状态的 Commit 2（状态改为 `ACCEPTANCE_READY`，绝不直接写 `ACCEPTED`），再次对精确 Commit 2 SHA 运行分支 Windows CI 并确认全绿。
-3. 交付中文验收汇报后停止，等待负责人两条独立指令：
+1. Commit 1 与 Commit 2（仅文档）均已在对应精确 SHA 上通过分支 `workflow_dispatch` Windows CI（run ID 见 PR #9 描述）。
+2. 等待负责人两条独立指令：
    - 明确“合并授权”（例如授权合并 PR）：才可普通 Merge 至 `main` 并验证 `main` Windows CI；
    - 单独“验收确认”：确认后才可将 Stage 7 在 `MASTER_ROADMAP.md` 与跟踪器中改为 `ACCEPTED`。
-4. 未获上述授权前不得合并、不得启动 Stage 8，不得打 Tag/Release 或使用自动合并/删除分支。
+3. 未获上述授权前不得合并、不得启动 Stage 8，不得打 Tag/Release 或使用自动合并/删除分支。
 
 ## 7. 相关文档
 

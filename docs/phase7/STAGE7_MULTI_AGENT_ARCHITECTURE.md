@@ -2,7 +2,7 @@
 
 - 日期：2026-12-27
 - 分支：`feature/stage7-multi-agent`（从合并验收后的 `main@beb5e31b2a9071c83759f5f2bde05e3912d85f75` 创建）
-- 状态：IN_PROGRESS（分支实现与本地验证已完成，提交/分支 Windows CI/PR 证据随交付同步；未合并前不计 DONE）
+- 状态：ACCEPTANCE_READY（PR [#9](https://github.com/xnsx13/ResponseHarness/pull/9) OPEN、`mergeable: MERGEABLE`、未合并；Commit 1 `298e2fcd87f360860dcbe80b05bb5a73b6cefb69` 分支 Windows CI run `52129768083` success；未合并前不计 DONE）
 - 适用范围：Stage 7 计划内的多智能体角色与编排、可审查计划、事件协议与前端面板、安全与预算边界；不包含 Stage 8 Memory/Context Engine、Stage 9 安全沙箱、Stage 11 完整 Codex 工作台。
 
 ## 1. 目标与边界
@@ -111,4 +111,4 @@ RuntimeEngine (Stage 2 生命周期 / SSE / 审批 / 暂停恢复 / 取消 / dea
 18. 单个子任务 `timeoutMs: 1000` 超时失败，独立子任务仍完成。
 19. 工作流步骤级 `modelId` 路由到独立模型（验证 B13 步骤/角色模型选择断言）。
 
-本地验证结果：全量 `pnpm test` 21 个测试文件 343 项（342 通过 / 1 跳过，既有测试无回归）；`pnpm typecheck`（根 `tsconfig.json` 与 `apps/web/tsconfig.json`）通过；`format:check`、`build` 与桌面 `bundle` 结果在提交前一并确认。分支 Windows CI 精确 SHA 与 run ID 记录于 PR 描述及验收汇报。
+本地验证结果：全量 `pnpm test` 21 个测试文件 343 项（342 通过 / 1 跳过，既有测试无回归）；`pnpm typecheck`（根 `tsconfig.json` 与 `apps/web/tsconfig.json`）通过；`format:check`、`build` 与桌面 `bundle` 均通过。分支 Windows CI：Commit 1 `298e2fcd87f360860dcbe80b05bb5a73b6cefb69` 的 run `52129768083` **success**（含 Windows 安装包构建与安装/启动/验证/卸载步骤）；Commit 2（ACCEPTANCE_READY 文档同步）精确 SHA 与 run ID 记录于 PR #9 描述及验收汇报。

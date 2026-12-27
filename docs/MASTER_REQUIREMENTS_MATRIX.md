@@ -249,15 +249,15 @@ PR #7 分支 `feature/stage5-mcp-enhancements`（实现提交 `1b32ba259022e2192
 - 文档：`docs/phase6/STAGE6_WORKFLOW_ARCHITECTURE.md`、`docs/phase6/STAGE6_ACCEPTANCE_REPORT.md`、`docs/phase6/STAGE6_FINAL_REPORT.md`。
 - 边界：Stage 6 本身不引入多 Agent 协作（由 Stage 7 承接）；无浏览器 UI E2E；C24/C27/A5/AR1/AR5 因各自剩余缺口仍保持 PARTIAL。
 
-### 0.7 Stage 7 Multi-Agent 多智能体系统（独立分支开发，未合并，按 PARTIAL 证据记录，不计 DONE）
+### 0.7 Stage 7 Multi-Agent 多智能体系统（PR #9 验收阶段 ACCEPTANCE_READY，独立分支未合并，按 PARTIAL 证据记录，不计 DONE）
 
-分支 `feature/stage7-multi-agent`（从合并验收后的 `main@beb5e31b2a9071c83759f5f2bde05e3912d85f75` 创建，负责人指令“验收通过继续执行下一阶段”授权启动）实现 Stage 7 计划交付：
+分支 `feature/stage7-multi-agent`（从合并验收后的 `main@beb5e31b2a9071c83759f5f2bde05e3912d85f75` 创建，负责人指令“验收通过继续执行下一阶段”授权启动；PR [#9](https://github.com/xnsx13/ResponseHarness/pull/9) OPEN、MERGEABLE，Commit 1 `298e2fcd87f360860dcbe80b05bb5a73b6cefb69` 分支 Windows CI run `52129768083` success）实现 Stage 7 计划交付：
 
 - Core 与策略：`packages/core/src/multi-agent.ts` 提供 `AgentRegistry`（默认 `explorer` 只读、`implementer`、`reviewer` 只读角色，支持自定义角色与 `agentId`/`modelId`/`maxSteps`/`maxToolCalls` 覆盖）与 `AgentOrchestrator`（模式 `auto`/`parallel`/`serial`、并发上限 1–6、子任务上限 12、依赖/环/未知角色/路径规范化校验、`serializeWriteOverlaps` 为共享 `targetFiles` 自动增加依赖边并记录 `write_overlap` 冲突）；`resolveAllowedTools` 始终取角色与父 Agent `allowedTools` 交集，绝不放宽权限。
 - 运行时：`apps/api/src/runtime/multi-agent-runner.ts` 的 `MultiAgentTaskExecutor` 在 Stage 2 任务生命周期内运行 `taskKind: "multi_agent"`；支持 deterministic 与 model 两种计划策略（model 失败回退确定性并记日志）；默认要求用户确认计划（`POST /api/v1/tasks/:id/plan` 支持 `approve`/`update`/`reject`，非法修改同步返回 400 `config_invalid` 且原计划保持待确认；缓冲决策消除确认状态与等待注册的竞态）。每个子 Agent 使用全新隔离消息历史（上游产物以 `<upstream-subtask trust="untrusted-peer-output">` 包裹注入）、继承统一工具策略/审批/路径边界与 `.env` 保护、按批次从剩余预算切片分配 `maxSteps`/`maxToolCalls`/Token/请求/变更额度并受角色/子任务上限约束；`WorkspaceWriteCoordinator` 串行化非 L0 写工具并发出 `agent.conflict`（`write_serialized`）；支持子任务 `timeoutMs` 隔离、取消/暂停传播与检查点 v3 跨重启恢复（恢复后不重复已完成模型调用）、主 Agent 汇总（`buildMultiAgentSummary`）。
 - 事件与重放：新增 `plan.created/updated/approved/rejected`、`phase.started/completed`、`agent.spawned/started/completed/failed/cancelled/paused/skipped/conflict`、`summary.completed` 共 15 类事件，工具/消息 ID 与 `toolCallId` 按 `${subtaskId}:` 命名空间隔离，`approvalId` 保持 UUID 与原审批 API 兼容；`buildTaskDetail` 折叠为 `TaskDetail.multiAgent`（`MultiAgentRunInfo`），重放与实时视图一致。
 - API 与前端：`POST /api/v1/tasks` 接受 `multiAgent` 选项（与 `workflowId` 互斥返回 400，非法角色/模型/依赖/环返回 400）；前端 `MultiAgentPanel` 提供计划审查（内联编辑标题/角色/依赖/目标文件/说明、增删子任务、批准/保存修改/拒绝）、写冲突记录、根主 Agent → 子 Agent 树（角色/模型/工具范围/尝试/用量/错误/输出/变更文件）、阶段时间线、计划修订历史与主 Agent Markdown 汇总；Composer 执行方式下拉可选“多智能体（确认计划后并行协作）”，任务卡片显示“多 Agent · X/Y”进度，`TASK_EVENT_TYPES` 已补齐 15 类事件订阅。
-- 测试与边界：新增 `tests/multi-agent-stage7.test.ts` 19 项（详见 `docs/phase7/STAGE7_MULTI_AGENT_ARCHITECTURE.md`），覆盖并发/冲突/写串行/取消传播/计划变更/预算隔离/Prompt Injection 与权限绕过/审批边界/事件重放兼容/暂停恢复/超时/模型路由；本地全量 21 文件 343 项（342 通过 / 1 跳过），分支 Windows CI 证据随提交与 PR 记录。金额成本预算（H64）保持 MISSING；无安全沙箱（Stage 9）、无 Context Engine（Stage 8）与 Memory（Stage 8），无浏览器 UI E2E；未合并前 C20/C25/AR6 等只记 PARTIAL、不计 DONE；Stage 8–13 保持 NOT_STARTED。
+- 测试与边界：新增 `tests/multi-agent-stage7.test.ts` 19 项（详见 `docs/phase7/STAGE7_MULTI_AGENT_ARCHITECTURE.md`），覆盖并发/冲突/写串行/取消传播/计划变更/预算隔离/Prompt Injection 与权限绕过/审批边界/事件重放兼容/暂停恢复/超时/模型路由；本地全量 21 文件 343 项（342 通过 / 1 跳过），Commit 1 分支 Windows CI run `52129768083` success，Commit 2 精确 SHA 与 CI run 记录于 PR #9 描述。金额成本预算（H64）保持 MISSING；无安全沙箱（Stage 9）、无 Context Engine（Stage 8）与 Memory（Stage 8），无浏览器 UI E2E；未合并前 C20/C25/AR6 等只记 PARTIAL、不计 DONE；Stage 8–13 保持 NOT_STARTED。
 
 ## 1. 关键结论
 
