@@ -1,4 +1,8 @@
-import type { MultiAgentTaskOptions } from "@response-harness/core";
+import type {
+  ContextSettings,
+  MemorySettings,
+  MultiAgentTaskOptions
+} from "@response-harness/core";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import fs from "node:fs/promises";
@@ -21,9 +25,13 @@ import type {
   WorkflowConfig
 } from "@response-harness/core";
 import {
+  DEFAULT_CONTEXT_SETTINGS,
+  DEFAULT_MEMORY_SETTINGS,
   emptyConfigCenter,
   emptyExtensionSettings,
-  normalizeExtensionSettings
+  normalizeContextSettings,
+  normalizeExtensionSettings,
+  normalizeMemorySettings
 } from "@response-harness/core";
 
 export interface ModelConfigRecord {
@@ -47,6 +55,10 @@ export interface StoreSettings {
   toolPolicy: ToolPolicy;
   /** Tool names auto-approved per workspace id (allow_always). */
   autoApproved: Record<string, string[]>;
+  /** Stage 8 Memory settings (default disabled). */
+  memory: MemorySettings;
+  /** Stage 8 AR2 context budget settings. */
+  context: ContextSettings;
 }
 
 export interface StoreData {
@@ -65,7 +77,12 @@ function emptyData(): StoreData {
     sessions: [],
     tasks: [],
     modelConfigs: [],
-    settings: { toolPolicy: "ask", autoApproved: {} },
+    settings: {
+      toolPolicy: "ask",
+      autoApproved: {},
+      memory: { ...DEFAULT_MEMORY_SETTINGS },
+      context: { ...DEFAULT_CONTEXT_SETTINGS }
+    },
     config: emptyConfigCenter(),
     extensions: emptyExtensionSettings()
   };
@@ -92,6 +109,7 @@ export interface CreateTaskInput {
   prompt: string;
   budget: AgentBudget;
   taskKind?: "agent" | "workflow" | "multi_agent";
+  memoryOptions?: { enabled: boolean };
   multiAgentOptions?: MultiAgentTaskOptions;
   workflowId?: string | null;
   workflowName?: string | null;
@@ -200,7 +218,9 @@ export class Store {
         autoApproved:
           parsed.settings?.autoApproved && typeof parsed.settings.autoApproved === "object"
             ? parsed.settings.autoApproved
-            : {}
+            : {},
+        memory: normalizeMemorySettings(parsed.settings?.memory),
+        context: normalizeContextSettings(parsed.settings?.context)
       },
       config: normalizeConfig(parsed.config),
       extensions: normalizeExtensionSettings(parsed.extensions)
@@ -221,8 +241,24 @@ export class Store {
     return this.data.settings;
   }
 
-  async updateSettings(patch: Partial<StoreSettings>): Promise<StoreSettings> {
-    this.data.settings = { ...this.data.settings, ...patch };
+  async updateSettings(
+    patch: Partial<Omit<StoreSettings, "memory" | "context">> & {
+      memory?: Partial<MemorySettings>;
+      context?: Partial<ContextSettings>;
+    }
+  ): Promise<StoreSettings> {
+    this.data.settings = {
+      ...this.data.settings,
+      ...patch,
+      memory: normalizeMemorySettings(
+        patch.memory ? { ...this.data.settings.memory, ...patch.memory } : this.data.settings.memory
+      ),
+      context: normalizeContextSettings(
+        patch.context
+          ? { ...this.data.settings.context, ...patch.context }
+          : this.data.settings.context
+      )
+    };
     await this.save();
     return this.data.settings;
   }
@@ -299,6 +335,7 @@ export class Store {
       modelId: input.modelId,
       agentId: input.agentId ?? null,
       taskKind: input.taskKind ?? "agent",
+      ...(input.memoryOptions === undefined ? {} : { memoryOptions: input.memoryOptions }),
       ...(input.multiAgentOptions === undefined
         ? {}
         : { multiAgentOptions: input.multiAgentOptions }),

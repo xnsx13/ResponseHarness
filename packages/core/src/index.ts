@@ -4,6 +4,7 @@ export * from "./config.js";
 export * from "./contracts.js";
 export * from "./errors.js";
 export * from "./extensions.js";
+export * from "./memory.js";
 export * from "./multi-agent.js";
 export * from "./redact.js";
 export * from "./runtime.js";

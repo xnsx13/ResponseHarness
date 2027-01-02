@@ -45,6 +45,7 @@ import {
 } from "@response-harness/core";
 import { createCommandTool, createGitTools, createWorkspaceTools } from "@response-harness/tools";
 import type { ModelRegistry } from "./models.js";
+import { MEMORY_TOOL_CATALOG_DESCRIPTORS } from "./runtime/memory-tools.js";
 import type { ApiSettings } from "./settings.js";
 import type { Store } from "./store.js";
 
@@ -222,6 +223,17 @@ export class ConfigService {
     }
     if (this.settings.allowCommands) {
       add(createCommandTool(workspace, this.settings.toolLimits).entries());
+    }
+    for (const tool of MEMORY_TOOL_CATALOG_DESCRIPTORS) {
+      catalog.set(tool.name, {
+        name: tool.name,
+        description: tool.description,
+        riskLevel: tool.riskLevel,
+        parameters: tool.parameters,
+        origin: "builtin",
+        namespace: tool.namespace,
+        category: tool.category
+      });
     }
     this.toolCatalogCache = catalog;
     return catalog;
