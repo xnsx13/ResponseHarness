@@ -13,11 +13,16 @@ import type {
   McpServerUpdateInput,
   PluginDetail,
   CreateTaskRequest,
+  ContextSettings,
   FileContent,
   FileEntry,
   GitDiffInfo,
   GitStatusInfo,
+  HandoffPackage,
   HealthInfo,
+  MemoryEntry,
+  MemoryScope,
+  MemorySettings,
   ModelConfigInfo,
   ModelTestResult,
   PlanDecision,
@@ -56,12 +61,47 @@ export class ApiError extends Error {
 
 export interface RuntimeSettingsInfo {
   toolPolicy: ToolPolicy;
+  memory?: MemorySettings;
+  context?: ContextSettings;
   gitAvailable: boolean;
   commandsEnabled: boolean;
   dataDir: string;
   keyStorage: string;
   /** Set when a damaged store file was quarantined at startup. */
   storeNotice: string | null;
+}
+
+export interface MemoryAuditItem {
+  id: string;
+  ts: number;
+  action: string;
+  actor: "user" | "agent";
+  entryId?: string;
+  scope?: MemoryScope;
+  key?: string;
+  workspaceId?: string | null;
+  sessionId?: string | null;
+  taskId?: string | null;
+  revision?: number;
+  count?: number;
+  detail?: string;
+}
+
+export interface MemoryFilterQuery {
+  scope?: MemoryScope;
+  workspaceId?: string;
+  sessionId?: string;
+  query?: string;
+}
+
+function memoryQueryString(filter: MemoryFilterQuery): string {
+  const params = new URLSearchParams();
+  if (filter.scope) params.set("scope", filter.scope);
+  if (filter.workspaceId) params.set("workspaceId", filter.workspaceId);
+  if (filter.sessionId) params.set("sessionId", filter.sessionId);
+  if (filter.query) params.set("query", filter.query);
+  const text = params.toString();
+  return text ? `?${text}` : "";
 }
 
 export interface DirectoryListing {
@@ -127,11 +167,70 @@ const workspace = (id: string): string => `/api/v1/workspaces/${encodeURICompone
 export const api = {
   health: (): Promise<HealthInfo> => request<HealthInfo>("/health"),
   settings: (): Promise<RuntimeSettingsInfo> => request<RuntimeSettingsInfo>("/api/v1/settings"),
-  updateSettings: (toolPolicy: ToolPolicy): Promise<{ toolPolicy: ToolPolicy }> =>
-    request<{ toolPolicy: ToolPolicy }>("/api/v1/settings", {
-      ...json({ toolPolicy }),
+  updateSettings: (
+    patch:
+      | ToolPolicy
+      | {
+          toolPolicy?: ToolPolicy;
+          memory?: Partial<MemorySettings>;
+          context?: Partial<ContextSettings>;
+        }
+  ): Promise<{ toolPolicy: ToolPolicy; memory?: MemorySettings; context?: ContextSettings }> =>
+    request<{ toolPolicy: ToolPolicy; memory?: MemorySettings; context?: ContextSettings }>(
+      "/api/v1/settings",
+      {
+        ...json(typeof patch === "string" ? { toolPolicy: patch } : patch),
+        method: "PUT"
+      }
+    ),
+
+  listMemory: (filter: MemoryFilterQuery = {}): Promise<{ entries: MemoryEntry[] }> =>
+    request<{ entries: MemoryEntry[] }>(`/api/v1/memory${memoryQueryString(filter)}`),
+  createMemory: (body: {
+    scope: MemoryScope;
+    key: string;
+    content: string;
+    workspaceId?: string;
+    sessionId?: string;
+    tags?: string[];
+    importance?: number;
+    pinned?: boolean;
+    retentionDays?: number;
+  }): Promise<{ entry: MemoryEntry; superseded: MemoryEntry | null }> =>
+    request<{ entry: MemoryEntry; superseded: MemoryEntry | null }>("/api/v1/memory", json(body)),
+  updateMemory: (
+    id: string,
+    body: {
+      content?: string;
+      tags?: string[];
+      importance?: number;
+      pinned?: boolean;
+      retentionDays?: number;
+      expectedRevision?: number;
+    }
+  ): Promise<{ entry: MemoryEntry }> =>
+    request<{ entry: MemoryEntry }>(`/api/v1/memory/${encodeURIComponent(id)}`, {
+      ...json(body),
       method: "PUT"
     }),
+  deleteMemory: (id: string): Promise<{ ok: boolean; id: string }> =>
+    request<{ ok: boolean; id: string }>(`/api/v1/memory/${encodeURIComponent(id)}`, {
+      method: "DELETE"
+    }),
+  clearMemory: (
+    body: { scope?: MemoryScope; workspaceId?: string; sessionId?: string } = {}
+  ): Promise<{ removed: number }> =>
+    request<{ removed: number }>("/api/v1/memory/clear", json(body)),
+  exportMemory: (
+    filter: MemoryFilterQuery = {}
+  ): Promise<{ version: 1; exportedAt: number; entries: MemoryEntry[] }> =>
+    request<{ version: 1; exportedAt: number; entries: MemoryEntry[] }>(
+      `/api/v1/memory/export${memoryQueryString(filter)}`
+    ),
+  memoryAudit: (limit = 100): Promise<{ entries: MemoryAuditItem[] }> =>
+    request<{ entries: MemoryAuditItem[] }>(`/api/v1/memory/audit?limit=${limit}`),
+  taskHandoff: (id: string): Promise<{ handoff: HandoffPackage }> =>
+    request<{ handoff: HandoffPackage }>(`/api/v1/tasks/${encodeURIComponent(id)}/handoff`),
 
   workspaces: (): Promise<{ workspaces: WorkspaceInfo[] }> =>
     request<{ workspaces: WorkspaceInfo[] }>("/api/v1/workspaces"),
@@ -419,6 +518,10 @@ const TASK_EVENT_TYPES: TaskEventType[] = [
   "agent.skipped",
   "agent.conflict",
   "summary.completed",
+  "memory.injected",
+  "memory.updated",
+  "context.compressed",
+  "handoff.created",
   "task.finished"
 ];
 

@@ -7,6 +7,7 @@ import {
   type BudgetStopReason
 } from "./budget.js";
 import { errorInfo, HarnessError, isHarnessError } from "./errors.js";
+import { compactMessagesForBudget, type ContextBudgetHookOptions } from "./memory.js";
 import { redactSecrets } from "./redact.js";
 import type { AgentCheckpointState } from "./runtime.js";
 import { summarize, truncateBytes, truncateChars } from "./text.js";
@@ -72,6 +73,8 @@ export interface AgentOptions {
    * Tools can be added later via a successful tool result's activateTools list.
    */
   initialToolNames?: readonly string[];
+  /** AR2 context budget and deterministic history compaction hook (runs before onBoundary checkpoints). */
+  contextBudget?: ContextBudgetHookOptions;
   now?: () => number;
 }
 
@@ -218,6 +221,7 @@ export class Agent {
   private readonly systemPrompt: string;
   private readonly allowedTools: Set<string> | null;
   private readonly initialToolNames: Set<string> | null;
+  private readonly contextBudget: ContextBudgetHookOptions | null;
   private readonly now: () => number;
 
   constructor(options: AgentOptions) {
@@ -227,6 +231,7 @@ export class Agent {
     this.systemPrompt = options.systemPrompt ?? DEFAULT_SYSTEM_PROMPT;
     this.allowedTools = options.allowedTools ? new Set(options.allowedTools) : null;
     this.initialToolNames = options.initialToolNames ? new Set(options.initialToolNames) : null;
+    this.contextBudget = options.contextBudget ?? null;
     this.now = options.now ?? (() => Date.now());
   }
 
@@ -402,6 +407,27 @@ export class Agent {
     while (true) {
       const aborted = abortedStatus();
       if (aborted) return result(aborted, { stopReason: TASK_STOP_MESSAGES[aborted] });
+
+      if (this.contextBudget) {
+        const compacted = compactMessagesForBudget(messages, this.contextBudget);
+        if (compacted.compacted) {
+          messages.splice(0, messages.length, ...compacted.messages);
+          this.contextBudget.onCompact?.({
+            beforeChars: compacted.beforeChars,
+            afterChars: compacted.afterChars,
+            compactedGroups: compacted.compactedGroups,
+            summaryChars: compacted.summaryChars
+          });
+        } else if (compacted.exceeded) {
+          return result("failed", {
+            error: {
+              code: "budget_exceeded",
+              message:
+                "Context exceeds the configured maxContextChars budget even after compaction; stopped safely before model request."
+            }
+          });
+        }
+      }
 
       if (options.onBoundary) {
         try {

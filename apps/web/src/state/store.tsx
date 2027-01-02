@@ -259,7 +259,12 @@ interface HarnessContextValue {
   activeSession: SessionInfo | null;
   runningTaskId: string | null;
   reload(): Promise<void>;
-  send(text: string, workflowId?: string, multiAgent?: MultiAgentTaskOptions): Promise<void>;
+  send(
+    text: string,
+    workflowId?: string,
+    multiAgent?: MultiAgentTaskOptions,
+    memoryOptions?: { enabled: boolean }
+  ): Promise<void>;
   stop(taskId?: string): Promise<void>;
   pauseTask(taskId: string): Promise<void>;
   resumeTask(taskId: string): Promise<void>;
@@ -392,7 +397,12 @@ export function HarnessProvider({ children }: { children: ReactNode }) {
   );
 
   const send = useCallback(
-    async (text: string, workflowId?: string, multiAgent?: MultiAgentTaskOptions) => {
+    async (
+      text: string,
+      workflowId?: string,
+      multiAgent?: MultiAgentTaskOptions,
+      memoryOptions?: { enabled: boolean }
+    ) => {
       const prompt = text.trim();
       const current = stateRef.current;
       if (!prompt || !current.workspaceId) return;
@@ -404,6 +414,7 @@ export function HarnessProvider({ children }: { children: ReactNode }) {
           ...(current.modelId === "" ? {} : { modelId: current.modelId }),
           ...(workflowId === undefined || workflowId === "" ? {} : { workflowId }),
           ...(multiAgent === undefined ? {} : { multiAgent }),
+          ...(memoryOptions === undefined ? {} : { memoryOptions }),
           ...(current.maxSteps === null ? {} : { options: { maxSteps: current.maxSteps } })
         });
         const sessions = await api.sessions();

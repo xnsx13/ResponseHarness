@@ -13,6 +13,7 @@ import { ApprovalCard } from "./ApprovalCard";
 import { ChangeCard } from "./ChangeCard";
 import { Icon } from "./Icons";
 import { Markdown } from "./Markdown";
+import { MemoryPanel } from "./MemoryPanel";
 import { MultiAgentPanel } from "./MultiAgentPanel";
 import { StatusBadge } from "./StatusBadge";
 import { ToolCard } from "./ToolCard";
@@ -130,6 +131,14 @@ export function TaskItem({ task }: { task: TaskDetail }) {
             taskId={task.id}
             multiAgent={task.multiAgent}
             options={task.multiAgentOptions}
+          />
+        ) : null}
+        {task.memory || task.context || task.handoff ? (
+          <MemoryPanel
+            taskId={task.id}
+            memory={task.memory}
+            context={task.context}
+            handoff={task.handoff}
           />
         ) : null}
 

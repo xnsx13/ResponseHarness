@@ -17,6 +17,7 @@ import {
   type MultiAgentSummaryInfo
 } from "./multi-agent.js";
 import type { RuntimeProgress, TaskLogEntry, UsageStats } from "./runtime.js";
+import type { ContextRunInfo, HandoffPackage, MemoryRunInfo } from "./memory.js";
 import type { ApprovalValue, FileChange, ToolErrorInfo, ToolCallRecord } from "./types.js";
 import type {
   WorkflowCompletionInfo,
@@ -82,6 +83,9 @@ export function buildTaskDetail(task: TaskInfo, events: TaskEvent[]): TaskDetail
   let usageStats: UsageStats | null = null;
   let workflow: WorkflowRunInfo | null = null;
   let multiAgent: MultiAgentRunInfo | null = null;
+  let memory = null as MemoryRunInfo | null;
+  let context = null as ContextRunInfo | null;
+  let handoff = null as HandoffPackage | null;
 
   const upsertPart = (part: TaskPart): void => {
     const index = partIndex.get(part.id);
@@ -862,6 +866,63 @@ export function buildTaskDetail(task: TaskInfo, events: TaskEvent[]): TaskDetail
         }
         break;
       }
+      case "memory.injected": {
+        const payload = event.payload as unknown as Pick<
+          MemoryRunInfo,
+          "injectedCount" | "injected" | "omittedCount"
+        > & { enabled?: boolean };
+        memory = {
+          enabled: payload.enabled ?? true,
+          injectedCount: payload.injectedCount ?? 0,
+          injected: Array.isArray(payload.injected) ? structuredClone(payload.injected) : [],
+          omittedCount: payload.omittedCount ?? 0,
+          writes: memory?.writes ?? 0,
+          deletes: memory?.deletes ?? 0,
+          searchHits: memory?.searchHits ?? 0
+        };
+        break;
+      }
+      case "memory.updated": {
+        const payload = event.payload as { action?: string; count?: number };
+        const base: MemoryRunInfo = memory ?? {
+          enabled: true,
+          injectedCount: 0,
+          injected: [],
+          omittedCount: 0,
+          writes: 0,
+          deletes: 0,
+          searchHits: 0
+        };
+        memory = {
+          ...base,
+          writes: base.writes + (payload.action === "write" ? 1 : 0),
+          deletes: base.deletes + (payload.action === "delete" ? 1 : 0),
+          searchHits: base.searchHits + (payload.action === "search" ? (payload.count ?? 0) : 0)
+        };
+        break;
+      }
+      case "context.compressed": {
+        const payload = event.payload as {
+          maxContextChars?: number;
+          beforeChars?: number;
+          afterChars?: number;
+          compactedGroups?: number;
+        };
+        context = {
+          maxContextChars: payload.maxContextChars ?? context?.maxContextChars ?? 0,
+          compactions: (context?.compactions ?? 0) + 1,
+          lastBeforeChars: payload.beforeChars ?? 0,
+          lastAfterChars: payload.afterChars ?? 0,
+          totalCompactedGroups:
+            (context?.totalCompactedGroups ?? 0) + (payload.compactedGroups ?? 0)
+        };
+        break;
+      }
+      case "handoff.created": {
+        const payload = event.payload as { handoff?: HandoffPackage };
+        if (payload.handoff) handoff = structuredClone(payload.handoff);
+        break;
+      }
       default:
         break;
     }
@@ -909,6 +970,9 @@ export function buildTaskDetail(task: TaskInfo, events: TaskEvent[]): TaskDetail
     modelRequests,
     durationMs,
     ...(workflow === null ? {} : { workflow }),
-    ...(multiAgent === null ? {} : { multiAgent })
+    ...(multiAgent === null ? {} : { multiAgent }),
+    ...(memory === null ? {} : { memory }),
+    ...(context === null ? {} : { context }),
+    ...(handoff === null ? {} : { handoff })
   };
 }

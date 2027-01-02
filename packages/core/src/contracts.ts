@@ -124,6 +124,8 @@ export interface CreateTaskRequest {
   workflowId?: string;
   /** When set, the task runs the Stage 7 multi-agent planner/orchestrator instead of a single Agent. */
   multiAgent?: import("./multi-agent.js").MultiAgentTaskOptions;
+  /** Per-task Memory override; omitted uses global settings.memory.enabled (default false). */
+  memoryOptions?: { enabled: boolean };
   options?: TaskOptions;
   /** Defaults to true. When false the task stays queued until POST /start. */
   autoStart?: boolean;
@@ -141,6 +143,7 @@ export interface TaskInfo {
   /** "agent" (default for legacy records), "workflow" or "multi_agent". */
   taskKind?: "agent" | "workflow" | "multi_agent";
   multiAgentOptions?: import("./multi-agent.js").MultiAgentTaskOptions;
+  memoryOptions?: { enabled: boolean };
   workflowId?: string | null;
   workflowName?: string | null;
   workflowVersion?: number | null;
@@ -203,6 +206,12 @@ export interface TaskDetail extends TaskInfo {
   workflow?: WorkflowRunInfo;
   /** Present for multi-agent tasks (folded from plan/phase/agent/summary events). */
   multiAgent?: import("./multi-agent.js").MultiAgentRunInfo;
+  /** Present when memory was enabled or touched by memory events (Stage 8). */
+  memory?: import("./memory.js").MemoryRunInfo;
+  /** Present when context compaction occurred (Stage 8 AR2). */
+  context?: import("./memory.js").ContextRunInfo;
+  /** Structured session handoff package (Stage 8 AR5). */
+  handoff?: import("./memory.js").HandoffPackage;
 }
 
 export interface SessionDetail extends SessionInfo {
@@ -258,7 +267,11 @@ export type TaskEventType =
   | "agent.paused"
   | "agent.skipped"
   | "agent.conflict"
-  | "summary.completed";
+  | "summary.completed"
+  | "memory.injected"
+  | "memory.updated"
+  | "context.compressed"
+  | "handoff.created";
 
 export interface TaskEvent {
   taskId: string;

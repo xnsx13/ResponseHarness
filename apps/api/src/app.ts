@@ -45,6 +45,7 @@ import { EventHub } from "./events.js";
 import { ExtensionService } from "./extension-service.js";
 import { createFileKeyStore, type KeyCodec } from "./keystore.js";
 import { isLoopbackAddress } from "./loopback.js";
+import { MemoryService, type MemoryListFilter } from "./memory-service.js";
 import { ModelRegistry } from "./models.js";
 import { RuntimeEngine } from "./runtime/runtime-engine.js";
 import { ACTIVE_TASK_STATES } from "./runtime/task-lifecycle.js";
@@ -55,6 +56,9 @@ import {
   configValidateSchema,
   createSessionSchema,
   createTaskSchema,
+  memoryClearSchema,
+  memoryCreateSchema,
+  memoryUpdateSchema,
   planDecisionSchema,
   createWorkspaceSchema,
   promptConfigInputSchema,
@@ -128,6 +132,8 @@ const STATUS_BY_CODE: Record<ErrorCode, number> = {
   task_cancelled: 499,
   task_invalid_state: 409,
   task_checkpoint_invalid: 409,
+  memory_secret_rejected: 400,
+  memory_scope_forbidden: 403,
   workflow_step_failed: 500,
   workflow_completion_failed: 500,
   internal: 500
@@ -243,6 +249,8 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   await extensions.init();
   config.setExtensionToolProvider(() => extensions.toolCatalogEntries());
   await extensions.refresh(null);
+  const memory = new MemoryService(settings.dataDir, () => store.settings.memory);
+  await memory.init();
   const runner = new RuntimeEngine({
     settings,
     store,
@@ -250,7 +258,8 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     models,
     config,
     gitAvailable,
-    extensions
+    extensions,
+    memory
   });
   await runner.recoverInterrupted();
 
@@ -277,7 +286,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     // Use the matched route pattern, not the raw URL: percent-encoded paths can
     // reach the same handler while evading a raw-string check.
     const pathname = (request.routeOptions.url ?? "").replace(/\/$/, "");
-    if (!/^\/api\/v1\/(settings|models|config|extensions)(\/|$)/.test(pathname)) return;
+    if (!/^\/api\/v1\/(settings|models|config|extensions|memory)(\/|$)/.test(pathname)) return;
     if (pathname === "/api/v1/config/validate") return;
     if (!isLoopbackAddress(request.ip)) {
       throw new HarnessError(
@@ -393,6 +402,8 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
 
   app.get("/api/v1/settings", async () => ({
     toolPolicy: store.settings.toolPolicy,
+    memory: store.settings.memory,
+    context: store.settings.context,
     gitAvailable,
     commandsEnabled: settings.allowCommands,
     dataDir: settings.dataDir,
@@ -402,8 +413,111 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
 
   app.put("/api/v1/settings", async (request) => {
     const body = parseBody(updateSettingsSchema, request.body);
-    const updated = await store.updateSettings({ toolPolicy: body.toolPolicy });
-    return { toolPolicy: updated.toolPolicy };
+    const updated = await store.updateSettings({
+      ...(body.toolPolicy === undefined ? {} : { toolPolicy: body.toolPolicy }),
+      ...(body.memory === undefined ? {} : { memory: body.memory }),
+      ...(body.context === undefined ? {} : { context: body.context })
+    });
+    return { toolPolicy: updated.toolPolicy, memory: updated.memory, context: updated.context };
+  });
+
+  /* Stage 8 Memory */
+
+  const memoryFilterFromQuery = (request: FastifyRequest): MemoryListFilter => {
+    const scopeRaw = queryValue(request, "scope");
+    const scope: "user" | "project" | "session" | undefined =
+      scopeRaw === undefined || scopeRaw === ""
+        ? undefined
+        : scopeRaw === "user" || scopeRaw === "project" || scopeRaw === "session"
+          ? scopeRaw
+          : (() => {
+              throw new HarnessError("invalid_request", "Invalid memory scope filter.");
+            })();
+    const workspaceId = queryValue(request, "workspaceId");
+    const sessionId = queryValue(request, "sessionId");
+    const query = queryValue(request, "query");
+    return {
+      ...(scope === undefined ? {} : { scope }),
+      ...(workspaceId === undefined ? {} : { workspaceId }),
+      ...(sessionId === undefined ? {} : { sessionId }),
+      ...(query === undefined ? {} : { query })
+    };
+  };
+
+  app.get("/api/v1/memory", async (request) => ({
+    entries: memory.list(memoryFilterFromQuery(request))
+  }));
+
+  app.post("/api/v1/memory", async (request, reply) => {
+    const body = parseBody(memoryCreateSchema, request.body);
+    if (body.scope === "project") {
+      if (!body.workspaceId) {
+        throw new HarnessError("invalid_request", "Project-scoped memory requires workspaceId.");
+      }
+      await requireWorkspace(body.workspaceId);
+    }
+    if (body.scope === "session") {
+      if (!body.sessionId || !store.getSession(body.sessionId)) {
+        throw new HarnessError(
+          "invalid_request",
+          "Session-scoped memory requires an existing sessionId."
+        );
+      }
+      if (body.workspaceId) {
+        const session = store.getSession(body.sessionId);
+        if (session && session.workspaceId !== body.workspaceId) {
+          throw new HarnessError("invalid_request", "Session belongs to a different workspace.");
+        }
+      }
+    }
+    const result = await memory.create({
+      ...body,
+      actor: "user",
+      source: "user",
+      trust: "user"
+    });
+    return reply.code(201).send(result);
+  });
+
+  app.put("/api/v1/memory/:id", async (request) => {
+    const body = parseBody(memoryUpdateSchema, request.body);
+    const { expectedRevision, ...patch } = body;
+    const entry = await memory.update(param(request, "id"), patch, {
+      actor: "user",
+      ...(expectedRevision === undefined ? {} : { expectedRevision })
+    });
+    return { entry };
+  });
+
+  app.delete("/api/v1/memory/:id", async (request) => {
+    const removed = await memory.delete(param(request, "id"), "user");
+    return { ok: true, id: removed.id };
+  });
+
+  app.post("/api/v1/memory/clear", async (request) => {
+    const body = parseBody(memoryClearSchema, request.body);
+    const removed = await memory.clear(body);
+    return { removed };
+  });
+
+  app.get("/api/v1/memory/export", async (request, reply) => {
+    const data = memory.exportData(memoryFilterFromQuery(request));
+    if (queryValue(request, "download") === "1") {
+      reply.header("content-disposition", 'attachment; filename="harness-memory-export.json"');
+    }
+    return data;
+  });
+
+  app.get("/api/v1/memory/audit", async (request) => {
+    const rawLimit = queryValue(request, "limit");
+    const limit = rawLimit === undefined ? 100 : Number.parseInt(rawLimit, 10);
+    if (!Number.isFinite(limit) || limit < 1 || limit > 500) {
+      throw new HarnessError(
+        "invalid_request",
+        "Audit limit must be an integer between 1 and 500."
+      );
+    }
+    return { entries: memory.auditLog(limit) };
   });
 
   /* Stage 1 configuration center */
@@ -778,6 +892,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
       agentId: resolvedAgent.agent.id,
       prompt: body.prompt,
       budget: clampBudget(settings.budget, body.options),
+      ...(body.memoryOptions === undefined ? {} : { memoryOptions: body.memoryOptions }),
       ...(workflow !== null
         ? {
             taskKind: "workflow" as const,
@@ -807,6 +922,15 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   app.get("/api/v1/tasks/:id", async (request): Promise<TaskDetail> =>
     detailOf(requireTask(param(request, "id")))
   );
+
+  app.get("/api/v1/tasks/:id/handoff", async (request) => {
+    const task = requireTask(param(request, "id"));
+    const detail = detailOf(task);
+    if (!detail.handoff) {
+      throw new HarnessError("not_found", "No handoff package is available for this task yet.");
+    }
+    return { handoff: detail.handoff };
+  });
 
   app.get("/api/v1/tasks/:id/log", async (request) => {
     const task = requireTask(param(request, "id"));

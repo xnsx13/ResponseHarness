@@ -1019,7 +1019,7 @@ describe("settings", () => {
     const after = await app.inject({ method: "GET", url: "/api/v1/settings" });
 
     expect(before.json()).toMatchObject({ toolPolicy: "ask", gitAvailable: false });
-    expect(updated.json()).toEqual({ toolPolicy: "deny" });
+    expect(updated.json()).toMatchObject({ toolPolicy: "deny", memory: { enabled: false } });
     expect(after.json().toolPolicy).toBe("deny");
     await app.close();
   });

@@ -1,7 +1,10 @@
 import { z } from "zod";
 import {
   agentConfigInputSchema,
+  contextSettingsPatchSchema,
   isSafeSubtaskId,
+  memorySettingsPatchSchema,
+  MemoryScopeSchema,
   promptConfigInputSchema,
   SUBTASK_ID_PATTERN,
   toolConfigInputSchema,
@@ -93,6 +96,7 @@ export const createTaskSchema = z
     agentId: z.string().min(1).max(200).optional(),
     workflowId: z.string().min(1).max(200).optional(),
     multiAgent: multiAgentOptionsSchema.optional(),
+    memoryOptions: z.object({ enabled: z.boolean() }).strict().optional(),
     autoStart: z.boolean().optional(),
     options: z
       .object({
@@ -138,7 +142,60 @@ export const upsertModelSchema = z
   .strict();
 
 export const updateSettingsSchema = z
-  .object({ toolPolicy: z.enum(["allow", "ask", "deny"]) })
+  .object({
+    toolPolicy: z.enum(["allow", "ask", "deny"]).optional(),
+    memory: memorySettingsPatchSchema.optional(),
+    context: contextSettingsPatchSchema.optional()
+  })
+  .strict()
+  .refine(
+    (value) =>
+      value.toolPolicy !== undefined || value.memory !== undefined || value.context !== undefined,
+    {
+      message: "At least one of toolPolicy, memory or context is required."
+    }
+  );
+
+export const memoryCreateSchema = z
+  .object({
+    scope: MemoryScopeSchema,
+    key: z.string().min(1).max(80),
+    content: z.string().min(1).max(4_000),
+    workspaceId: workspaceIdSchema.optional(),
+    sessionId: z.string().min(1).max(100).optional(),
+    tags: z.array(z.string().min(1).max(32)).max(8).optional(),
+    importance: z.number().int().min(1).max(5).optional(),
+    pinned: z.boolean().optional(),
+    retentionDays: z.number().int().min(0).max(3_650).optional()
+  })
+  .strict();
+
+export const memoryUpdateSchema = z
+  .object({
+    content: z.string().min(1).max(4_000).optional(),
+    tags: z.array(z.string().min(1).max(32)).max(8).optional(),
+    importance: z.number().int().min(1).max(5).optional(),
+    pinned: z.boolean().optional(),
+    retentionDays: z.number().int().min(0).max(3_650).optional(),
+    expectedRevision: z.number().int().min(1).optional()
+  })
+  .strict()
+  .refine(
+    (value) =>
+      value.content !== undefined ||
+      value.tags !== undefined ||
+      value.importance !== undefined ||
+      value.pinned !== undefined ||
+      value.retentionDays !== undefined,
+    { message: "At least one editable field is required." }
+  );
+
+export const memoryClearSchema = z
+  .object({
+    scope: MemoryScopeSchema.optional(),
+    workspaceId: workspaceIdSchema.optional(),
+    sessionId: z.string().min(1).max(100).optional()
+  })
   .strict();
 
 export const configValidateSchema = z

@@ -34,6 +34,8 @@ export type ErrorCode =
   | "task_cancelled"
   | "task_invalid_state"
   | "task_checkpoint_invalid"
+  | "memory_secret_rejected"
+  | "memory_scope_forbidden"
   | "workflow_step_failed"
   | "workflow_completion_failed"
   | "internal";

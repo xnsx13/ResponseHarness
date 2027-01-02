@@ -26,8 +26,9 @@ import {
   WORKFLOW_RUN_STATE_LABELS
 } from "../lib/workflow";
 import { Icon } from "./Icons";
+import { MemorySection } from "./MemorySection";
 
-type Tab = "prompts" | "agents" | "tools" | "workflows" | "extensions";
+type Tab = "prompts" | "agents" | "tools" | "workflows" | "extensions" | "memory";
 
 interface PromptForm {
   name: string;
@@ -137,7 +138,8 @@ const TABS: Array<{ id: Tab; label: string }> = [
   { id: "agents", label: "Agent" },
   { id: "tools", label: "Tool" },
   { id: "workflows", label: "Workflow" },
-  { id: "extensions", label: "扩展" }
+  { id: "extensions", label: "扩展" },
+  { id: "memory", label: "记忆" }
 ];
 
 function toPromptForm(prompt: PromptConfig): PromptForm {
@@ -250,6 +252,8 @@ export function ConfigurationCenter({ workspaceId }: { workspaceId?: string }) {
         <ToolSection snapshot={snapshot} refresh={refresh} />
       ) : tab === "workflows" ? (
         <WorkflowSection snapshot={snapshot} refresh={refresh} />
+      ) : tab === "memory" ? (
+        <MemorySection workspaceId={workspaceId} />
       ) : (
         <ExtensionSection workspaceId={workspaceId} />
       )}

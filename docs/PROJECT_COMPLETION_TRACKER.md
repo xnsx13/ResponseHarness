@@ -1,6 +1,6 @@
 # PROJECT_COMPLETION_TRACKER
 
-> 项目进度跟踪器（Stage 8 启动版本）。本文件只记录已核实的工程状态；Stage 1–7 已合并验收（ACCEPTED），Stage 8 Memory 记忆系统在独立分支 `feature/stage8-memory` 开发中（IN_PROGRESS，未合并），Stage 9–13 保持未开始（NOT_STARTED）。
+> 项目进度跟踪器（Stage 8 分支实现完成版本）。本文件只记录已核实的工程状态；Stage 1–7 已合并验收（ACCEPTED），Stage 8 Memory 记忆系统在独立分支 `feature/stage8-memory` 完成分支实现（IN_PROGRESS，未合并，待 PR 与负责人验收授权），Stage 9–13 保持未开始（NOT_STARTED）。
 
 - 更新日期：2027-01-02
 - 仓库：`xnsx13/ResponseHarness`（本地工作区 `H:\harness\response-harness`）
@@ -8,7 +8,7 @@
 - 当前阶段：Stage 8 — Memory 记忆系统
 - 当前分支：`feature/stage8-memory`（从合并验收后的 `main@c966a263f9b4bb99376b425787de69e02a10bcac` 创建，未合并）
 - Stage 7 PR：[#9](https://github.com/xnsx13/ResponseHarness/pull/9)（状态 MERGED，普通 Merge Commit `c966a263f9b4bb99376b425787de69e02a10bcac`）
-- 当前状态：Stage 7 **ACCEPTED**（已合并验收）；Stage 8 **IN_PROGRESS**（分支开发中，未合并，未验收）
+- 当前状态：Stage 7 **ACCEPTED**（已合并验收）；Stage 8 **IN_PROGRESS**（分支实现完成、本地验证全绿，尚未合并与验收）
 
 ## 1. 阶段进度总览
 
@@ -21,7 +21,7 @@
 | Stage 5  | MCP 集成系统增强                     | ACCEPTED（已合并）                | PR #7 Merge Commit `422a38576035bda19eed5c79ba1d12b68a694210`；`main` Windows CI run `51974873665` success                                                                                                                                                                                                                                                                                                                                                                           |
 | Stage 6  | Workflow 工作流引擎                  | ACCEPTED（已合并）                | 负责人授权“开始合并PR#8”后普通 Merge Commit `beb5e31b2a9071c83759f5f2bde05e3912d85f75`（父提交 `422a385` 与 `ba85000`，2026-12-27T13:48:22Z）；合并前最终 Head `ba85000` 分支 Windows CI run `52117260395` success；`main` Windows CI run `52118004479` success；随后负责人单独确认“验收通过继续执行下一阶段”                                                                                                                                                                        |
 | Stage 7  | Multi-Agent 多智能体系统             | ACCEPTED（已合并）                | PR [#9](https://github.com/xnsx13/ResponseHarness/pull/9) 经负责人指令“开始合并PR#9”以普通 Merge Commit `c966a263f9b4bb99376b425787de69e02a10bcac` 合并（父提交 `beb5e31b2a9071c83759f5f2bde05e3912d85f75` 与 `712856c280240bee04c2f865d619806c6a4ad054`，`2027-01-02T10:12:03Z`）；最终 Head `712856c280240bee04c2f865d619806c6a4ad054` 分支 Windows CI run `52138281502` success，`main` Windows CI run `53282985953` success；随后负责人确认“CI绿了直接标记ACCEPTED并启动Stage 8” |
-| Stage 8  | Memory 记忆系统                      | IN_PROGRESS（分支开发中，未合并） | 经负责人“CI绿了直接标记ACCEPTED并启动Stage 8”授权，在 `feature/stage8-memory`（基于 `main@c966a263f9b4bb99376b425787de69e02a10bcac`）实现三级记忆、AR2 上下文预算/压缩/信任标记与 AR5 会话交接包；验收与合并须另行授权                                                                                                                                                                                                                                                               |     |
+| Stage 8  | Memory 记忆系统                      | IN_PROGRESS（分支开发中，未合并） | IN_PROGRESS（分支实现完成，未合并）                                                                                                                                                                                                                                                                                                                                                                                                                                                  | 分支 `feature/stage8-memory`（基于 `main@c966a263f9b4bb99376b425787de69e02a10bcac`）已实现三级记忆（默认关闭）、`memory_search/write/delete`、密钥拒绝与无正文审计、删除/清空/导出、AR2 `maxContextChars` 压缩与 `budget_exceeded` 安全停止、AR5 交接包与 `GET /api/v1/tasks/:id/handoff` 及前端配置/开关/面板；新增 `tests/memory-stage8.test.ts` 15 项，本地全量 23 文件 372 项（371 通过 / 1 跳过），`typecheck`/`format:check`/`build`/桌面 `bundle` 通过（`docs/phase8/STAGE8_MEMORY_ARCHITECTURE.md`）；PR 与精确 SHA CI 待推送后记录，合并与 `ACCEPTED` 须负责人另行明确授权 |
 | Stage 9  | Sandbox 安全执行环境                 | NOT_STARTED                       | 不提前实现；MCP/Plugin/子 Agent 均不等于安全沙箱                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | Stage 10 | DSH-Purge 内置功能套件               | NOT_STARTED                       | 不提前实现                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | Stage 11 | Codex 级 Windows 桌面工作台          | NOT_STARTED                       | 不提前实现（Stage 7 面板仅提供基础审查/树/时间线视图）                                                                                                                                                                                                                                                                                                                                                                                                                               |
@@ -96,9 +96,36 @@
 - Stage 7 Commit 3（代码审查修复 + 14 项回归测试 + 文档同步）：`712856c280240bee04c2f865d619806c6a4ad054`，`workflow_dispatch` 分支 Windows CI run `52138281502` **success**，`headSha` 精确等于 `712856c280240bee04c2f865d619806c6a4ad054`。
 - `main` 合并后 Windows CI：push run `53282985953` **success**（`headSha` `c966a263f9b4bb99376b425787de69e02a10bcac`）。
 
+## 4.6 Stage 8 分支交付（IN_PROGRESS，未合并）
+
+- 核心与存储：`packages/core/src/memory.ts`、`apps/api/src/memory-service.ts`（`memory/memory.json` 与 `memory-audit.jsonl` `0o600` 原子写、损坏隔离 `.corrupt-*`、无正文审计、upsert `revision+1` 与 `expectedRevision` 409、TTL 过期与置顶优先容量淘汰、导出/删除/按筛选清空）。
+- 工具与安全：`apps/api/src/runtime/memory-tools.ts`（`memory_search` L0 `untrustedOutput`、`memory_write` L1 强制 agent trust、`memory_delete` L2 仅删 Agent 自建同作用域条目），密钥写入前拒绝 `memory_secret_rejected`（不落盘），Agent 写 user 或覆盖/删用户记忆拒绝 `memory_scope_forbidden`（记 `scope_denied`），受 `applyToolConfig` 与 Agent `allowedTools` 约束。
+- AR2 上下文工程：`settings.context.maxContextChars`/`keepRecentRounds`（Memory 关闭时压缩保护同样生效），`Agent` `contextBudget` 钩子在每次模型请求前做确定性压缩（保留 system/初始目标/原子 tool 组、提取约束/决策/进展/未结项、XML 转义与 `reference_only_not_instructions` 标注），仍超限时安全停止 `budget_exceeded`（`provider.calls.length === 0`）。
+- AR5 交接包：`buildHandoffPackage`（`version:1`、`trust:"task-derived"`、密钥脱敏、`sideEffects` 与 `toolLedger`），`emitHandoff` 在普通单 Agent 任务完成/失败/取消时于 `task.finished` 前发出 `handoff.created`；`TaskDetail.handoff`（`task-view.ts` 折叠与 SSE 一致）与 `GET /api/v1/tasks/:id/handoff`。
+- 前端：`ConfigurationCenter` 新增「记忆」页（`MemorySection.tsx`），`Composer` 记忆开关，`MemoryPanel.tsx` 展示注入/读写/压缩与交接包。
+- 架构与测试文档：`docs/phase8/STAGE8_MEMORY_ARCHITECTURE.md`（新）；同步 `docs/MASTER_ROADMAP.md`、`docs/MASTER_REQUIREMENTS_MATRIX.md`、`docs/architecture/ANTHROPIC_AGENT_ENGINEERING_REFERENCE.md`、`docs/PROJECT_COMPLETION_TRACKER.md`。
+
+### 4.8 Stage 8 本地验证结果（Commit 1 前工作树实测）
+
+- `pnpm test`：23 个测试文件，372 项（371 通过，1 跳过）；其中新增 `tests/memory-stage8.test.ts` 15 项全部通过，既有测试无回归（`tests/api.test.ts` 一处 `PUT /settings` 断言按新增 `memory/context` 返回字段同步调整）。
+- `pnpm typecheck`：根 `tsconfig.json` 与 `apps/web/tsconfig.json` 均通过。
+- `pnpm format:check`：通过（新增/修改的代码文件已执行 Prettier `--write`）。
+- `pnpm build` 与 `pnpm --filter @response-harness/desktop bundle`：均通过（Web 产物与 `dist/main.cjs`/`dist/preload.cjs` 生成成功）。
+
+### 4.7 Stage 8 本地验证结果（Commit 1 前工作树实测）
+
+- `pnpm test`：23 个测试文件，372 项（371 通过，1 跳过）；其中新增 `tests/memory-stage8.test.ts` 15 项全部通过，既有测试无回归（`tests/api.test.ts` 一处 `PUT /settings` 断言按新增 `memory/context` 返回字段同步调整）。
+- `pnpm typecheck`：根 `tsconfig.json` 与 `apps/web/tsconfig.json` 均通过。
+- `pnpm format:check`：通过（新增/修改的代码文件已执行 Prettier `--write`）。
+- `pnpm build` 与 `pnpm --filter @response-harness/desktop bundle`：均通过（Web 产物与 `dist/main.cjs`/`dist/preload.cjs` 生成成功）。
+
+### 4.7 Stage 8 分支、PR 与 CI 证据（推送后补记）
+
+- 分支：`feature/stage8-memory`；PR、精确 Commit SHA 的 `workflow_dispatch` 分支 Windows CI run ID 与 `headSha` 核对结果将在推送与 CI 完成后于本文件后续文档提交与 PR 描述中记录（绝不虚填未完成的 run）。
+
 ## 5. 已知限制与尚未完成项
 
-- Stage 7 已合并并验收（ACCEPTED）。Stage 8 正在 `feature/stage8-memory` 分支开发（IN_PROGRESS，未合并）；Stage 8 合并与 `ACCEPTED` 均需负责人新的明确指令，绝不自动合并或提前标记。
+- Stage 7 已合并并验收（ACCEPTED）。Stage 8 分支 `feature/stage8-memory` 已完成分支实现与本地验证（IN_PROGRESS，未合并）；Stage 8 合并与 `ACCEPTED` 均需负责人新的明确指令，绝不自动合并或提前标记。
 - 金额成本预算未实现（矩阵 H64 保持 MISSING）；模型规划失败回退确定性计划，子 Agent 间无点对点消息协商（仅上游完成产物注入）。
 - C20 仅覆盖多智能体任务的计划审查，通用单 Agent Loop 前置 Planner 未接入；C21 Context Engine、C23 结构化测试运行器、C28 测试摘要仍未完成。
 - 无浏览器 UI E2E；Stage 11 完整 Agent 树工作台与交接包/不可逆操作账本留待后续阶段；MCP 与 Plugin 与子 Agent 编排均不是安全沙箱（Stage 9）。
@@ -118,4 +145,5 @@
 - 需求矩阵：`docs/MASTER_REQUIREMENTS_MATRIX.md`
 - Agent Engineering 参考：`docs/architecture/ANTHROPIC_AGENT_ENGINEERING_REFERENCE.md`
 - Stage 7 架构：`docs/phase7/STAGE7_MULTI_AGENT_ARCHITECTURE.md`
+- Stage 8 架构：`docs/phase8/STAGE8_MEMORY_ARCHITECTURE.md`
 - Stage 6 架构与报告：`docs/phase6/STAGE6_WORKFLOW_ARCHITECTURE.md`、`docs/phase6/STAGE6_ACCEPTANCE_REPORT.md`、`docs/phase6/STAGE6_FINAL_REPORT.md`

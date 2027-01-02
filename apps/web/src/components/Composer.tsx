@@ -18,6 +18,7 @@ export function Composer({ draft, onDraftChange, running }: ComposerProps) {
   const serverMaxSteps = state.health?.limits.maxSteps ?? 8;
   const [workflows, setWorkflows] = useState<WorkflowConfig[]>([]);
   const [executionMode, setExecutionMode] = useState("");
+  const [memoryMode, setMemoryMode] = useState<"default" | "on" | "off">("default");
 
   useEffect(() => {
     let cancelled = false;
@@ -63,10 +64,12 @@ export function Composer({ draft, onDraftChange, running }: ComposerProps) {
     if (!canSend) return;
     const value = draft;
     onDraftChange("");
+    const memoryOverride = memoryMode === "default" ? undefined : { enabled: memoryMode === "on" };
     void send(
       value,
       selectedWorkflow?.id,
-      multiAgentSelected ? { requirePlanConfirmation: true } : undefined
+      multiAgentSelected ? { requirePlanConfirmation: true } : undefined,
+      memoryOverride
     );
   };
 
@@ -128,6 +131,21 @@ export function Composer({ draft, onDraftChange, running }: ComposerProps) {
           }}
         />
         <div className="composer-toolbar">
+          <label
+            className="select"
+            title="记忆默认关闭；可在此为单次任务覆盖全局记忆开关（工作流/多智能体任务暂不注入记忆）"
+          >
+            <span className="select-label">记忆</span>
+            <select
+              aria-label="记忆开关"
+              value={memoryMode}
+              onChange={(event) => setMemoryMode(event.target.value as "default" | "on" | "off")}
+            >
+              <option value="default">跟随全局</option>
+              <option value="on">本次开启</option>
+              <option value="off">本次关闭</option>
+            </select>
+          </label>
           <label className="select">
             <span className="select-label">模型</span>
             <select

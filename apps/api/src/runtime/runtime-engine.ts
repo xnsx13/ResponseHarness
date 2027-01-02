@@ -1,13 +1,16 @@
 import {
   Agent,
   AgentPausedSignal,
+  buildHandoffPackage,
   buildWorkflowRunPlan,
   AgentOrchestrator,
   errorInfo,
   HarnessError,
   redactSecrets,
+  selectMemoriesForInjection,
   ToolRegistry,
   type AgentCheckpointState,
+  type ChatMessage,
   type MultiAgentPlan,
   type MultiAgentTaskCheckpoint,
   type MultiAgentTaskOptions,
@@ -32,6 +35,7 @@ import { createCommandTool, createGitTools, createWorkspaceTools } from "@respon
 import type { ConfigService } from "../config-service.js";
 import type { ExtensionService } from "../extension-service.js";
 import type { EventHub } from "../events.js";
+import type { MemoryService } from "../memory-service.js";
 import type { ModelRegistry } from "../models.js";
 import type { ApiSettings } from "../settings.js";
 import type { Store } from "../store.js";
@@ -39,6 +43,7 @@ import { assertWorkspaceDirectory, workspacePath } from "../workspaces.js";
 import { CheckpointStore } from "./checkpoint-store.js";
 import { ProviderGateway } from "./provider-gateway.js";
 import { instrumentToolRegistry } from "./tool-executor.js";
+import { createMemoryTools } from "./memory-tools.js";
 import { createToolDiscoveryTools, TOOL_DISCOVERY_NAMES } from "./tool-discovery.js";
 import { ACTIVE_TASK_STATES, TERMINAL_TASK_STATES } from "./task-lifecycle.js";
 import {
@@ -58,6 +63,7 @@ export interface RuntimeEngineDeps {
   config: ConfigService;
   gitAvailable: boolean;
   extensions?: ExtensionService;
+  memory?: MemoryService;
 }
 
 interface ActiveTask {
@@ -873,6 +879,47 @@ export class RuntimeEngine {
     return paused ? "paused" : undefined;
   }
 
+  /** Emits the AR5 handoff package before task.finished so replay matches live detail. */
+  private async emitHandoff(
+    task: TaskInfo,
+    input: {
+      status: string;
+      answer?: string | undefined;
+      stopReason?: string | null | undefined;
+      errorMessage?: string | null | undefined;
+      messages?: readonly ChatMessage[] | undefined;
+      toolRecords?: AgentResult["toolCallRecords"] | undefined;
+      changedFiles?: Array<{ path: string; changeType: "created" | "modified" }> | undefined;
+      memoryIdsWritten?: readonly string[] | undefined;
+    }
+  ): Promise<void> {
+    try {
+      const existing = this.deps.store.readEvents(task.id);
+      const handoff = buildHandoffPackage({
+        taskId: task.id,
+        sessionId: task.sessionId,
+        workspaceId: task.workspaceId,
+        goal: task.prompt,
+        status: input.status,
+        ...(input.answer === undefined ? {} : { answer: input.answer }),
+        ...(input.stopReason === undefined ? {} : { stopReason: input.stopReason }),
+        ...(input.errorMessage === undefined ? {} : { errorMessage: input.errorMessage }),
+        ...(input.messages === undefined ? {} : { messages: input.messages }),
+        ...(input.toolRecords === undefined ? {} : { toolRecords: input.toolRecords }),
+        ...(input.changedFiles === undefined ? {} : { changedFiles: input.changedFiles }),
+        ...(input.memoryIdsWritten === undefined
+          ? {}
+          : { memoryIdsWritten: input.memoryIdsWritten }),
+        eventSeqStart: existing[0]?.seq ?? 1,
+        eventSeqEnd: existing.at(-1)?.seq ?? null,
+        now: Date.now()
+      });
+      await this.record(task.id, "handoff.created", { handoff });
+    } catch (error) {
+      console.warn(`[harness] failed to build handoff package for task ${task.id}`, error);
+    }
+  }
+
   private async runTask(
     task: TaskInfo,
     entry: ActiveTask,
@@ -894,6 +941,10 @@ export class RuntimeEngine {
       model: ""
     };
     let pausedExit = false;
+    const memoryIdsWritten: string[] = [];
+    let lastBoundaryMessages: ChatMessage[] | undefined = agentCheckpoint?.agent
+      ? structuredClone(agentCheckpoint.agent.messages)
+      : undefined;
 
     try {
       if (agentCheckpoint) {
@@ -970,6 +1021,25 @@ export class RuntimeEngine {
           if (!baseRegistry.has(tool.name)) baseRegistry.register(tool);
         }
       }
+      const memoryService = this.deps.memory;
+      const memoryEnabled =
+        memoryService !== undefined &&
+        (task.memoryOptions?.enabled ?? store.settings.memory.enabled);
+      if (memoryEnabled && memoryService) {
+        for (const tool of createMemoryTools(memoryService, {
+          workspaceId: task.workspaceId,
+          sessionId: task.sessionId,
+          taskId: task.id,
+          onEvent: (action, detail) =>
+            this.fire(task.id, "memory.updated", { action, ...(detail ?? {}) }),
+          onWritten: (entryId) => {
+            if (!memoryIdsWritten.includes(entryId)) memoryIdsWritten.push(entryId);
+          }
+        })) {
+          if (!baseRegistry.has(tool.name)) baseRegistry.register(tool);
+        }
+      }
+
       const configuredRegistry = config.applyToolConfig(baseRegistry, resolvedAgent.agent);
       const dynamicDiscovery = resolvedAgent.agent.toolDiscovery === "dynamic";
       const runRegistry = new ToolRegistry();
@@ -996,13 +1066,39 @@ export class RuntimeEngine {
       const extensionPrompt = extensions
         ? await extensions.systemPromptContribution(workspace)
         : "";
-      const systemPrompt =
+      let systemPrompt =
         extensionPrompt === ""
           ? baseSystemPrompt
           : `${baseSystemPrompt}
 
 ${extensionPrompt}`;
 
+      if (memoryEnabled && memoryService) {
+        const selection = selectMemoriesForInjection(
+          memoryService.listForScopeContext({
+            workspaceId: task.workspaceId,
+            sessionId: task.sessionId
+          }),
+          { workspaceId: task.workspaceId, sessionId: task.sessionId },
+          { budgetChars: store.settings.memory.injectBudgetChars, query: task.prompt }
+        );
+        if (selection.entries.length > 0) {
+          systemPrompt = `${systemPrompt}\n\n${selection.block}`;
+        }
+        await this.record(task.id, "memory.injected", {
+          enabled: true,
+          injectedCount: selection.entries.length,
+          injected: selection.entries.map((entry) => ({
+            id: entry.id,
+            key: entry.key,
+            scope: entry.scope,
+            trust: entry.trust
+          })),
+          omittedCount: selection.omittedCount
+        });
+      }
+
+      const contextSettings = store.settings.context;
       const allowedTools =
         resolvedAgent.agent.allowedTools === null
           ? undefined
@@ -1014,6 +1110,15 @@ ${extensionPrompt}`;
         tools: registry,
         budget: task.budget,
         systemPrompt,
+        contextBudget: {
+          maxContextChars: contextSettings.maxContextChars,
+          keepRecentRounds: contextSettings.keepRecentRounds,
+          onCompact: (info) =>
+            this.fire(task.id, "context.compressed", {
+              maxContextChars: contextSettings.maxContextChars,
+              ...info
+            })
+        },
         ...(dynamicDiscovery ? { initialToolNames: TOOL_DISCOVERY_NAMES } : {}),
         ...(allowedTools === undefined ? {} : { allowedTools })
       });
@@ -1023,7 +1128,10 @@ ${extensionPrompt}`;
         signal: entry.controller.signal,
         deadlineSignal: entry.deadline.signal,
         initialState: agentCheckpoint?.agent,
-        onBoundary: (state) => this.onBoundary(task, entry, state),
+        onBoundary: (state) => {
+          lastBoundaryMessages = structuredClone(state.messages);
+          return this.onBoundary(task, entry, state);
+        },
         toolPolicy: store.settings.toolPolicy,
         autoApprovedTools: store.settings.autoApproved[task.workspaceId] ?? [],
         onAutoApprove: (toolName) => {
@@ -1055,6 +1163,19 @@ ${extensionPrompt}`;
         result.steps
       );
       await this.record(task.id, "usage.updated", { usageStats });
+      await this.emitHandoff(task, {
+        status: result.status,
+        answer: result.answer,
+        stopReason: result.stopReason ?? null,
+        errorMessage: result.error?.message ?? null,
+        messages: lastBoundaryMessages,
+        toolRecords: result.toolCallRecords,
+        changedFiles: result.changes.map((change) => ({
+          path: change.path,
+          changeType: change.changeType
+        })),
+        memoryIdsWritten
+      });
       await this.finish(task.id, {
         ...summarizeResult(result),
         usageStats,
@@ -1087,6 +1208,14 @@ ${extensionPrompt}`;
         entry.lastProgress?.currentStep
       ).catch(() => undefined);
       const failure = errorInfo(error, "internal");
+      await this.emitHandoff(task, {
+        status,
+        answer: "",
+        stopReason: cancelled ? "Stopped: the task was cancelled." : null,
+        errorMessage: cancelled ? null : redactSecrets(failure.message),
+        messages: lastBoundaryMessages,
+        memoryIdsWritten
+      });
       await this.finish(task.id, {
         status,
         answer: "",
