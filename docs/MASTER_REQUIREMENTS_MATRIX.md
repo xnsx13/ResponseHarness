@@ -2,7 +2,7 @@
 
 - 项目：Response Harness
 - 审计基线：`f2ba08b9b6d70b076812b063fc4e3bbf2c708878`（`main`）
-- 当前同步基线：`c966a263f9b4bb99376b425787de69e02a10bcac`（`main`，PR #9 / Stage 7 Multi-Agent 已合并验收，`main` Windows CI run `53282985953` success）；Stage 8 分支 `feature/stage8-memory` 已完成三级记忆、AR2 上下文压缩与 AR5 交接包分支实现（IN_PROGRESS，未合并，未实现/未合并内容不计 DONE）
+- 当前同步基线：`c966a263f9b4bb99376b425787de69e02a10bcac`（`main`，PR #9 / Stage 7 Multi-Agent 已合并验收，`main` Windows CI run `53282985953` success）；Stage 8 分支 `feature/stage8-memory` 已完成三级记忆、AR2 上下文压缩与 AR5 交接包实现并达 ACCEPTANCE_READY（PR #10 OPEN、未合并，Commit 1 `5fb8b8f71a76ef84619afe0b21982ce53fe9af72` 分支 CI run `53288423512` success；未合并且未覆盖项不计 DONE）
 - 审计分支：`audit/master-alignment`
 - 日期：2026-12-13（Stage 1 合并后同步：2026-12-14；Stage 2 Runtime 合并后同步：2026-12-19；Stage 3 合并与 Stage 4 分支同步：2026-12-20；Anthropic Agent Engineering 参考增补同步：2026-12-25；Stage 4 合并与 Stage 5 分支同步：2026-12-26；Stage 5 合并验收与 Stage 6 分支同步：2026-12-27；Stage 6 合并验收与 Stage 7 分支同步：2026-12-27；Stage 7 合并验收与 Stage 8 启动同步：2027-01-02）
 - 阶段编号：严格采用 `docs/MASTER_ROADMAP.md` 正式 13 阶段顺序；Stage 1 统一配置中心与 Provider 架构、Stage 2 Runtime、Stage 3 扩展基础、Stage 4 Plugins 插件系统增强、Stage 5 MCP 集成系统增强（PR #7）、Stage 6 Workflow 工作流引擎（PR #8）、Stage 7 Multi-Agent 多智能体系统（PR #9）均已完成并合并验收；Stage 8 Memory 记忆系统在独立分支 `feature/stage8-memory` 开发中（IN_PROGRESS，未合并）；Stage 9–13 未开始。
@@ -111,7 +111,7 @@ PR #6 分支 `feature/stage4-plugin-enhancements`（实现提交 `49ae049`、参
 - 验收报告：`docs/phase4/STAGE4_ACCEPTANCE_REPORT.md`
 - 最终报告：`docs/phase4/STAGE4_FINAL_REPORT.md`
 - 技术参考矩阵：`docs/architecture/ANTHROPIC_AGENT_ENGINEERING_REFERENCE.md`
-- E37/E43 及 AR3/AR4 因真实生态 E2E、MCP 延伸缺口或沙箱隔离仍按 PARTIAL 记录，不计 DONE；Stage 5 已合并验收见 0.5，Stage 6 已合并验收见 0.6，Stage 7 已合并验收见 0.7，Stage 8 分支开发中（IN_PROGRESS），Stage 9–13 未开始。
+- E37/E43 及 AR3/AR4 因真实生态 E2E、MCP 延伸缺口或沙箱隔离仍按 PARTIAL 记录，不计 DONE；Stage 5 已合并验收见 0.5，Stage 6 已合并验收见 0.6，Stage 7 已合并验收见 0.7，Stage 8 分支 ACCEPTANCE_READY（未合并），Stage 9–13 未开始。
 
 ### 0.5 Stage 5 MCP 集成系统增强（PR #7 已合并验收，ACCEPTED；矩阵缺口项保持 PARTIAL/MISSING）
 
@@ -119,7 +119,7 @@ PR #7 分支 `feature/stage5-mcp-enhancements`（实现提交 `1b32ba259022e2192
 
 - 测试：`tests/mcp-stage5.test.ts` 10 项（网络策略、Streamable HTTP/SSE 响应/分页/认证失败、OAuth client-credentials 获取与刷新、资源读取白名单与分页、prompt 获取与审批、L2 与 readOnlyHint 不降级、动态发现 allowlist 隔离与未加载拒绝、不可信信封与注入不激活工具、生命周期/断连/重连/健康/禁用心跳、重定向同源与跨源拒绝、旧版 SSE 传输、密钥回显脱敏）；分支本地全量 19 文件 306 项（305 通过 / 1 跳过）；合并前实现提交 Windows CI run `51818931116` success。
 - 文档：`docs/adr/ADR-0002-mcp-remote-transport-network-policy.md`、`docs/phase5/STAGE5_MCP_ARCHITECTURE.md`、`docs/phase5/STAGE5_ACCEPTANCE_REPORT.md`、`docs/phase5/STAGE5_FINAL_REPORT.md`。
-- 边界：E42/E43 与 AR3/AR4/AR7 保持 PARTIAL，G55 保持 MISSING；Stage 5/6/7 已合并验收；MCP 不是安全沙箱；Stage 8 分支开发中（IN_PROGRESS），Stage 9–13 未开始。
+- 边界：E42/E43 与 AR3/AR4/AR7 保持 PARTIAL，G55 保持 MISSING；Stage 5/6/7 已合并验收；MCP 不是安全沙箱；Stage 8 分支 ACCEPTANCE_READY（未合并），Stage 9–13 未开始。
 
 ## A. 配置与可扩展核心（7 项）
 
@@ -263,14 +263,14 @@ PR #7 分支 `feature/stage5-mcp-enhancements`（实现提交 `1b32ba259022e2192
 - API 与前端：`POST /api/v1/tasks` 接受 `multiAgent` 选项（与 `workflowId` 互斥返回 400，非法角色/模型/依赖/环返回 400）；前端 `MultiAgentPanel` 提供计划审查（内联编辑标题/角色/依赖/目标文件/说明、增删子任务、批准/保存修改/拒绝）、写冲突记录、根主 Agent → 子 Agent 树（角色/模型/工具范围/尝试/用量/错误/输出/变更文件）、阶段时间线、计划修订历史与主 Agent Markdown 汇总；Composer 执行方式下拉可选“多智能体（确认计划后并行协作）”，任务卡片显示“多 Agent · X/Y”进度，`TASK_EVENT_TYPES` 已补齐 15 类事件订阅。
 - 测试与边界：新增 `tests/multi-agent-stage7.test.ts` 19 项与 `tests/multi-agent-review-fixes.test.ts` 14 项（共 33 项，详见 `docs/phase7/STAGE7_MULTI_AGENT_ARCHITECTURE.md`），覆盖并发/冲突/写串行/取消传播/计划变更/预算隔离/Prompt Injection 与权限绕过/审批边界/事件重放兼容/暂停恢复/超时/模型路由，以及代码审查发现的预算切片放大、三方白名单、确认并发 409/超时、`reason` 脱敏、原型键与检查点跨字段校验等回归；本地全量 22 文件 357 项（356 通过 / 1 跳过），Commit 1/2/3 分支 Windows CI run `52129768083`/`52130767402`/`52138281502` 均 success（Commit 3 精确 SHA `712856c280240bee04c2f865d619806c6a4ad054`）；PR #9 已以普通 Merge Commit `c966a263f9b4bb99376b425787de69e02a10bcac` 合并，`main` Windows CI run `53282985953` success，负责人确认 Stage 7 ACCEPTED 并授权启动 Stage 8。金额成本预算（H64）保持 MISSING；无安全沙箱（Stage 9）；C20/C25/AR6 因通用 Planner、金额预算与 Stage 11 完整 UI 等剩余缺口只记 PARTIAL、不计 DONE；Context Engine 与 Memory 属 Stage 8（分支 `feature/stage8-memory` 开发中，未合并）；Stage 9–13 保持 NOT_STARTED。
 
-### 0.8 Stage 8 Memory 记忆系统（分支 `feature/stage8-memory` 实现完成，未合并）
+### 0.8 Stage 8 Memory 记忆系统（分支 `feature/stage8-memory` ACCEPTANCE_READY，PR #10 未合并）
 
 Stage 8 分支在 `main@c966a263` 基础上实现三级记忆、AR2 上下文预算/压缩与 AR5 结构化会话交接（架构与验收映射详见 `docs/phase8/STAGE8_MEMORY_ARCHITECTURE.md`）。
 
 - 记忆模型与默认关闭：`user`（全局跨项目可读、仅用户可写）、`project`（绑定 `workspaceId`）、`session`（绑定 `sessionId`）；全局默认关闭（`DEFAULT_MEMORY_SETTINGS.enabled=false`），`PUT /api/v1/settings` 的 `memory.enabled` 与单任务 `memoryOptions.enabled` 双重控制，关闭时不注册记忆工具、不注入上下文也不产生 `memory.injected`。
 - 安全与信任：`MemoryService` 写入前拒绝密钥（`memory_secret_rejected`）且密钥不进入磁盘文件与审计正文；Agent 不可写 `user`、不可覆盖/删除 `source="user"` 条目（`memory_scope_forbidden` + `scope_denied` 审计）；工具输入 `.strict()` 拒绝伪造 `trust/source`；注入与压缩摘要均 XML 转义并保持单一 system 消息，压缩摘要与交接包标注 `reference_only_not_instructions`。
 - AR2 与 AR5：`contextBudget` 钩子按 `maxContextChars` 做保留头部与原子工具组的确定性压缩并在仍超限时以 `budget_exceeded` 0 模型调用停止；普通单 Agent 任务终态生成 `HandoffPackage` 并在 `task.finished` 前发出 `handoff.created`，API 与事件重放一致。
-- 测试与边界：新增 `tests/memory-stage8.test.ts` 15 项（详见架构文档第 8 节），本地全量 23 文件 372 项（371 通过 / 1 跳过），`typecheck`/`format:check`/`build`/桌面 `bundle` 全部通过。分支未合并且仅覆盖普通单 Agent 运行时路径，无向量检索/自动项目摘要/跨会话强幂等账本，C21/C26/AR2/AR5 均只记 **PARTIAL**、不计 DONE；H64 保持 MISSING，Stage 9–13 保持 NOT_STARTED。
+- 测试与边界：新增 `tests/memory-stage8.test.ts` 15 项（详见架构文档第 8 节），本地全量 23 文件 372 项（371 通过 / 1 跳过），`typecheck`/`format:check`/`build`/桌面 `bundle` 全部通过。分支未合并且仅覆盖普通单 Agent 运行时路径，无向量检索/自动项目摘要/跨会话强幂等账本，C21/C26/AR2/AR5 均只记 **PARTIAL**、不计 DONE；H64 保持 MISSING，Stage 9–13 保持 NOT_STARTED。 分支证据：PR [#10](https://github.com/xnsx13/ResponseHarness/pull/10)（OPEN、auto-merge 关闭）；Commit 1 `5fb8b8f71a76ef84619afe0b21982ce53fe9af72` 的 `workflow_dispatch` Windows CI run `53288423512` **success**（`headSha` 精确匹配）；Commit 2 为纯文档状态同步（CI run ID 见 PR 描述）。
 
 ## 1. 关键结论
 

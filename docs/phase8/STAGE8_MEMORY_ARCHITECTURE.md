@@ -123,4 +123,4 @@ Stage 8 交付两类能力：
   - `pnpm format:check`：通过。
   - `pnpm test`：**23 个测试文件，372 项（371 通过、1 跳过）**；其中 `tests/memory-stage8.test.ts` 15 项全部通过，既有 357 项（356 通过、1 跳过）无回归（`tests/api.test.ts` 一处 `PUT /settings` 断言按扩展后的返回契约同步更新）。
   - `pnpm build`（Web 生产构建）与 `pnpm --filter @response-harness/desktop bundle`：通过。
-- 分支与 PR、精确 Commit SHA 的 `workflow_dispatch` Windows CI run ID 与结论记录在 `docs/PROJECT_COMPLETION_TRACKER.md` 第 4.7 节与 PR 描述中（最终验收前 PR 保持 OPEN、未合并）。
+- 分支 `feature/stage8-memory`；PR [#10](https://github.com/xnsx13/ResponseHarness/pull/10)（OPEN、未合并，`autoMergeRequest: null`）。Commit 1（代码+测试+文档）`5fb8b8f71a76ef84619afe0b21982ce53fe9af72` 的 `workflow_dispatch` Windows CI run [`53288423512`](https://github.com/xnsx13/ResponseHarness/actions/runs/53288423512) **success**（`headSha` 精确匹配，14 个执行步骤全部通过）。Commit 2 为纯文档 `ACCEPTANCE_READY` 状态同步，其精确 `headSha` CI run ID 记录在 PR #10 描述中。最终验收前 PR 保持 OPEN、未合并。
