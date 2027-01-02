@@ -2,7 +2,7 @@
 
 - 日期：2026-12-27
 - 分支：`feature/stage7-multi-agent`（从合并验收后的 `main@beb5e31b2a9071c83759f5f2bde05e3912d85f75` 创建）
-- 状态：ACCEPTANCE_READY（PR [#9](https://github.com/xnsx13/ResponseHarness/pull/9) OPEN、`mergeable: MERGEABLE`、未合并；Commit 1/2 分支 Windows CI 均 success；Commit 3 代码审查修复精确 Head 与 CI run 见 PR #9 描述；未合并前不计 DONE）
+- 状态：ACCEPTED（已合并验收：PR [#9](https://github.com/xnsx13/ResponseHarness/pull/9) 普通 Merge Commit `c966a263f9b4bb99376b425787de69e02a10bcac`，`mergedAt` `2027-01-02T10:12:03Z`，父提交 `beb5e31b2a9071c83759f5f2bde05e3912d85f75` 与 `712856c280240bee04c2f865d619806c6a4ad054`；`main` Windows CI run `53282985953` success；负责人指令“CI绿了直接标记ACCEPTED并启动Stage 8”）
 - 适用范围：Stage 7 计划内的多智能体角色与编排、可审查计划、事件协议与前端面板、安全与预算边界；不包含 Stage 8 Memory/Context Engine、Stage 9 安全沙箱、Stage 11 完整 Codex 工作台。
 
 ## 1. 目标与边界
@@ -128,4 +128,4 @@ RuntimeEngine (Stage 2 生命周期 / SSE / 审批 / 暂停恢复 / 取消 / dea
 32. v3 检查点跨字段校验：`planApproved: false`、未在计划中的 `activeAgents` 子任务 ID、越界 `timeoutMs` 在加载时即报 `task_checkpoint_invalid`。
 33. 前端纯草稿助手：全角/半角逗号与换行分隔解析、ID 修改精确依赖联动（不误改 `a-2`）、删除行清理悬空依赖、原型 ID/重复 ID/自依赖/环/未知角色/NaN `maxSteps` 前端校验。
 
-本地验证结果：全量 `pnpm test` 22 个测试文件 357 项（356 通过 / 1 跳过，既有测试无回归）；`pnpm typecheck`（根 `tsconfig.json` 与 `apps/web/tsconfig.json`）通过；`format:check`、`build` 与桌面 `bundle` 均通过。分支 Windows CI：Commit 1 `298e2fcd87f360860dcbe80b05bb5a73b6cefb69` 的 run `52129768083` **success**（含 Windows 安装包构建与安装/启动/验证/卸载步骤）；Commit 2（仅文档状态同步）与 Commit 3（代码审查修复及 14 项回归测试）的精确 SHA 与在其精确 `headSha` 上触发的分支 Windows CI run ID 均记录于 PR #9 描述及负责人汇报。
+本地验证结果：全量 `pnpm test` 22 个测试文件 357 项（356 通过 / 1 跳过，既有测试无回归）；`pnpm typecheck`（根 `tsconfig.json` 与 `apps/web/tsconfig.json`）通过；`format:check`、`build` 与桌面 `bundle` 均通过。分支 Windows CI：Commit 1 `298e2fcd87f360860dcbe80b05bb5a73b6cefb69` run `52129768083`、Commit 2 `c2591faf2d82afdb27252e3044f76eca3df5276e` run `52130767402`、Commit 3 `712856c280240bee04c2f865d619806c6a4ad054` run `52138281502` 均 **success**。PR #9 以普通 Merge Commit `c966a263f9b4bb99376b425787de69e02a10bcac` 合并后，`main` push Windows CI run `53282985953` 在精确 `headSha` `c966a263f9b4bb99376b425787de69e02a10bcac` 上 **success**（Test、Typecheck、Format check、Web/Windows 构建、安装包安装/启动/验证/卸载等全部 18 步通过）。
