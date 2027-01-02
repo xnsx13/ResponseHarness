@@ -166,8 +166,9 @@ function toAgentForm(agent: AgentConfig): AgentForm {
 }
 
 /**
- * Stage 1 configuration management. It only edits configuration; it does not
- * implement the future skill/plugin/MCP ecosystem or a multi-agent executor.
+ * Configuration management for prompts, agents, tools, workflows and extensions.
+ * Agent presets can also be referenced by multi-agent role definitions
+ * (`role.agentId`) to supply default model, prompt and tool allowlists.
  */
 export function ConfigurationCenter({ workspaceId }: { workspaceId?: string }) {
   const [snapshot, setSnapshot] = useState<ConfigSnapshot | null>(null);

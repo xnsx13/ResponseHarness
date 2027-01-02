@@ -21,7 +21,8 @@ import type {
   TaskState,
   ToolPolicy,
   UpsertModelRequest,
-  WorkspaceInfo
+  WorkspaceInfo,
+  MultiAgentTaskOptions
 } from "@response-harness/core";
 import { api, ApiError, subscribeTaskEvents, type RuntimeSettingsInfo } from "../api/client";
 import { toast } from "../lib/toast";
@@ -258,7 +259,7 @@ interface HarnessContextValue {
   activeSession: SessionInfo | null;
   runningTaskId: string | null;
   reload(): Promise<void>;
-  send(text: string, workflowId?: string): Promise<void>;
+  send(text: string, workflowId?: string, multiAgent?: MultiAgentTaskOptions): Promise<void>;
   stop(taskId?: string): Promise<void>;
   pauseTask(taskId: string): Promise<void>;
   resumeTask(taskId: string): Promise<void>;
@@ -391,7 +392,7 @@ export function HarnessProvider({ children }: { children: ReactNode }) {
   );
 
   const send = useCallback(
-    async (text: string, workflowId?: string) => {
+    async (text: string, workflowId?: string, multiAgent?: MultiAgentTaskOptions) => {
       const prompt = text.trim();
       const current = stateRef.current;
       if (!prompt || !current.workspaceId) return;
@@ -402,6 +403,7 @@ export function HarnessProvider({ children }: { children: ReactNode }) {
           ...(current.activeSessionId === null ? {} : { sessionId: current.activeSessionId }),
           ...(current.modelId === "" ? {} : { modelId: current.modelId }),
           ...(workflowId === undefined || workflowId === "" ? {} : { workflowId }),
+          ...(multiAgent === undefined ? {} : { multiAgent }),
           ...(current.maxSteps === null ? {} : { options: { maxSteps: current.maxSteps } })
         });
         const sessions = await api.sessions();

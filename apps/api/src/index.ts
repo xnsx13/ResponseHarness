@@ -15,6 +15,7 @@ export * from "./runtime/tool-discovery.js";
 export * from "./runtime/tool-executor.js";
 export * from "./runtime/usage-tracker.js";
 export * from "./runtime/workflow-runner.js";
+export * from "./runtime/multi-agent-runner.js";
 export * from "./schemas.js";
 export * from "./settings.js";
 export * from "./store.js";

@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
-import { HarnessError, type AnyTaskCheckpoint } from "@response-harness/core";
+import { HarnessError, isSafeSubtaskId, type AnyTaskCheckpoint } from "@response-harness/core";
 
 const taskIdPattern = /^[A-Za-z0-9_-]{1,100}$/;
 
@@ -24,7 +24,9 @@ const progressSchema = z.object({
   updatedAt: z.number(),
   workflowStepIndex: z.number().int().min(0).optional(),
   workflowTotalSteps: z.number().int().min(0).optional(),
-  workflowStepId: z.string().max(64).optional()
+  workflowStepId: z.string().max(64).optional(),
+  subtasksCompleted: z.number().int().min(0).optional(),
+  subtasksTotal: z.number().int().min(0).optional()
 });
 
 const usageSchema = z.object({
@@ -213,15 +215,146 @@ const workflowCheckpointSchema = z.object({
   usage: usageSchema
 });
 
+const plannedSubtaskSchema = z.object({
+  id: z.string().refine(isSafeSubtaskId, { message: "Unsafe subtask id." }),
+  title: z.string().min(1).max(200),
+  description: z.string().max(4_000),
+  role: z.string().min(1).max(48),
+  dependsOn: z.array(z.string()),
+  targetFiles: z.array(z.string().max(500)),
+  maxSteps: z.number().int().min(1).max(100).nullable(),
+  timeoutMs: z.number().int().min(1_000).max(3_600_000).nullable()
+});
+
+const multiAgentPlanSchema = z.object({
+  id: z.string().min(1),
+  version: z.number().int().min(1),
+  goal: z.string(),
+  summary: z.string(),
+  strategy: z.enum(["deterministic", "model", "user"]),
+  mode: z.enum(["auto", "parallel", "serial"]),
+  status: z.enum(["awaiting_confirmation", "approved", "rejected"]),
+  tasks: z.array(plannedSubtaskSchema).min(1).max(12),
+  createdAt: z.number(),
+  updatedAt: z.number()
+});
+
+const conflictRecordSchema = z.object({
+  kind: z.enum(["write_overlap", "write_serialized"]),
+  taskIds: z.array(z.string()),
+  path: z.string(),
+  resolution: z.literal("serialized"),
+  message: z.string(),
+  ts: z.number()
+});
+
+const subtaskRunStateSchema = z.object({
+  status: z.enum(["pending", "running", "paused", "completed", "failed", "skipped", "cancelled"]),
+  attempts: z.number().int().min(0),
+  output: z.string().optional(),
+  error: stepErrorSchema.optional(),
+  modelId: z.string().nullable().optional(),
+  changedFiles: z.array(z.string()).optional(),
+  startedAt: z.number().optional(),
+  finishedAt: z.number().optional(),
+  durationMs: z.number().optional(),
+  usage: stepUsageSchema.optional(),
+  agentRunId: z.string().optional(),
+  decision: z.string().optional()
+});
+
+const multiAgentStateSchema = z
+  .object({
+    plan: multiAgentPlanSchema,
+    planApproved: z.boolean(),
+    planHistory: z.array(
+      z.object({
+        version: z.number(),
+        ts: z.number(),
+        reason: z.string(),
+        source: z.enum(["planner", "user", "conflict"])
+      })
+    ),
+    conflicts: z.array(conflictRecordSchema),
+    subtasks: z.record(subtaskRunStateSchema),
+    activeAgents: z.array(
+      z.object({
+        subtaskId: z.string(),
+        agentRunId: z.string(),
+        attempt: z.number().int().min(1),
+        agent: agentStateSchema,
+        allocation: allocationSchema
+      })
+    ),
+    ledger: ledgerSchema,
+    elapsedMs: z.number().min(0),
+    phase: z.enum([
+      "planning",
+      "confirming",
+      "executing",
+      "summarizing",
+      "paused",
+      "completed",
+      "failed",
+      "cancelled"
+    ])
+  })
+  .superRefine((state, ctx) => {
+    if (!state.planApproved) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Checkpoint plan must be approved." });
+    }
+    const planIds = new Set(state.plan.tasks.map((task) => task.id));
+    for (const taskId of planIds) {
+      if (!Object.hasOwn(state.subtasks, taskId)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["subtasks", taskId],
+          message: "Checkpoint subtasks map is missing a planned subtask."
+        });
+      }
+    }
+    const activeSeen = new Set<string>();
+    for (const active of state.activeAgents) {
+      if (!planIds.has(active.subtaskId) || activeSeen.has(active.subtaskId)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["activeAgents"],
+          message: "Active agent references an unknown or duplicate subtask."
+        });
+      }
+      activeSeen.add(active.subtaskId);
+      if (state.subtasks[active.subtaskId]?.status !== "paused") {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["activeAgents"],
+          message: "Active agent snapshot must reference a paused subtask."
+        });
+      }
+    }
+  });
+
+const multiAgentCheckpointSchema = z.object({
+  version: z.literal(3),
+  taskId: z.string().min(1).max(100),
+  savedAt: z.number(),
+  state: z.literal("paused"),
+  kind: z.literal("multi_agent"),
+  multiAgent: multiAgentStateSchema,
+  progress: progressSchema,
+  usage: usageSchema
+});
+
 const checkpointSchema = z.discriminatedUnion("version", [
   taskCheckpointSchema,
-  workflowCheckpointSchema
+  workflowCheckpointSchema,
+  multiAgentCheckpointSchema
 ]);
 
 /**
  * Atomic per-task checkpoint files under data/checkpoints. Version 1 stores a
  * single-agent checkpoint (Stage 2); version 2 stores workflow execution state
- * (Stage 6). A damaged checkpoint is reported, never silently treated as valid.
+ * (Stage 6); version 3 stores multi-agent plan, subtask and active-agent snapshots
+ * (Stage 7). A damaged checkpoint is reported, never silently treated as valid.
  */
 export class CheckpointStore {
   private readonly dir: string;

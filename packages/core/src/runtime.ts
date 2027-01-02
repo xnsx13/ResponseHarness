@@ -6,6 +6,7 @@ import type {
   TokenUsage,
   ToolCallRecord
 } from "./types.js";
+import type { MultiAgentCheckpointState } from "./multi-agent.js";
 import type {
   WorkflowDecisionRecord,
   WorkflowRunPlan,
@@ -27,6 +28,9 @@ export interface RuntimeProgress {
   workflowStepIndex?: number;
   workflowTotalSteps?: number;
   workflowStepId?: string;
+  /** Completed/settled multi-agent subtasks so far (multi-agent tasks only). */
+  subtasksCompleted?: number;
+  subtasksTotal?: number;
 }
 
 export interface TaskLogEntry {
@@ -139,7 +143,18 @@ export interface WorkflowTaskCheckpoint {
   usage: UsageStats;
 }
 
-export type AnyTaskCheckpoint = TaskCheckpoint | WorkflowTaskCheckpoint;
+export interface MultiAgentTaskCheckpoint {
+  version: 3;
+  taskId: string;
+  savedAt: number;
+  state: "paused";
+  kind: "multi_agent";
+  multiAgent: MultiAgentCheckpointState;
+  progress: RuntimeProgress;
+  usage: UsageStats;
+}
+
+export type AnyTaskCheckpoint = TaskCheckpoint | WorkflowTaskCheckpoint | MultiAgentTaskCheckpoint;
 
 export type AgentBoundaryHook = (
   state: AgentCheckpointState,

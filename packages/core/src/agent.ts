@@ -356,7 +356,9 @@ export class Agent {
       const calls: ModelToolCall[] = [];
       let stepFinish: FinishReason = null;
       let stepUsage: TokenUsage | undefined;
-      const definitions = this.tools.definitions(activeToolNames);
+      const definitions = this.tools
+        .definitions(activeToolNames)
+        .filter((tool) => this.allowedTools === null || this.allowedTools.has(tool.function.name));
 
       if (this.provider.stream) {
         const iterator = this.provider
@@ -736,7 +738,12 @@ export class Agent {
     const recordTruncated = truncated || result.truncated === true;
     if (result.ok && result.activateTools) {
       for (const toolName of result.activateTools) {
-        if (this.tools.has(toolName)) run.activeToolNames.add(toolName);
+        if (
+          this.tools.has(toolName) &&
+          (this.allowedTools === null || this.allowedTools.has(toolName))
+        ) {
+          run.activeToolNames.add(toolName);
+        }
       }
     }
 

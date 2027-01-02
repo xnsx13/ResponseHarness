@@ -13,6 +13,7 @@ import { ApprovalCard } from "./ApprovalCard";
 import { ChangeCard } from "./ChangeCard";
 import { Icon } from "./Icons";
 import { Markdown } from "./Markdown";
+import { MultiAgentPanel } from "./MultiAgentPanel";
 import { StatusBadge } from "./StatusBadge";
 import { ToolCard } from "./ToolCard";
 import { WorkflowRunPanel } from "./WorkflowRunPanel";
@@ -58,6 +59,14 @@ export function TaskItem({ task }: { task: TaskDetail }) {
         <header className="message-head">
           <StatusBadge status={uiStatusFor(task.state)} />
           <span className="message-status-text">{TASK_STATE_LABELS[task.state]}</span>
+          {task.taskKind === "multi_agent" ? (
+            <span className="chip">
+              多 Agent
+              {task.multiAgent
+                ? ` · ${task.multiAgent.completion.completed}/${task.multiAgent.completion.total} 子任务`
+                : ""}
+            </span>
+          ) : null}
           {task.taskKind === "workflow" ? (
             <span className="chip">
               工作流：{task.workflowName ?? task.workflowId ?? "未命名"}
@@ -116,6 +125,13 @@ export function TaskItem({ task }: { task: TaskDetail }) {
         ) : null}
 
         {task.workflow ? <WorkflowRunPanel workflow={task.workflow} /> : null}
+        {task.multiAgent ? (
+          <MultiAgentPanel
+            taskId={task.id}
+            multiAgent={task.multiAgent}
+            options={task.multiAgentOptions}
+          />
+        ) : null}
 
         {task.parts.map((part) =>
           part.kind === "tool" ? (
@@ -152,6 +168,9 @@ export function TaskItem({ task }: { task: TaskDetail }) {
                 progress.workflowTotalSteps !== undefined
                   ? ` · 工作流步骤 ${progress.workflowStepIndex}/${progress.workflowTotalSteps}`
                   : ""}
+                {progress.subtasksCompleted !== undefined && progress.subtasksTotal !== undefined
+                  ? ` · 子任务 ${progress.subtasksCompleted}/${progress.subtasksTotal}`
+                  : ""}
               </span>
             </div>
             <div className="task-progress-track">
@@ -171,7 +190,13 @@ export function TaskItem({ task }: { task: TaskDetail }) {
         {active && !hasOutput && !paused && !pausing ? (
           <div className="thinking" role="status" aria-live="polite">
             <span className="spinner" aria-hidden="true" />
-            <span>{task.state === "waiting_approval" ? "等待审批…" : "正在运行…"}</span>
+            <span>
+              {task.multiAgent?.plan?.status === "awaiting_confirmation"
+                ? "等待确认执行计划…"
+                : task.state === "waiting_approval"
+                  ? "等待审批…"
+                  : "正在运行…"}
+            </span>
             <span className="thinking-elapsed">
               <Elapsed since={task.createdAt} />
             </span>

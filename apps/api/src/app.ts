@@ -30,6 +30,8 @@ import {
   pluginConfigUpdateSchema,
   pluginManifestPayloadSchema
 } from "@response-harness/core";
+import { AgentOrchestrator } from "@response-harness/core";
+import type { PlanDecision } from "@response-harness/core";
 import {
   gitDiff,
   gitStatus,
@@ -53,6 +55,7 @@ import {
   configValidateSchema,
   createSessionSchema,
   createTaskSchema,
+  planDecisionSchema,
   createWorkspaceSchema,
   promptConfigInputSchema,
   toolConfigInputSchema,
@@ -729,6 +732,25 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     const body = parseBody(createTaskSchema, request.body);
     await requireWorkspace(body.workspaceId);
     const resolvedAgent = config.resolveAgent(body.agentId);
+    if (body.workflowId && body.multiAgent) {
+      throw new HarnessError("invalid_request", "workflowId and multiAgent cannot be combined.");
+    }
+    if (body.multiAgent) {
+      const orchestrator = new AgentOrchestrator({
+        ...(body.multiAgent.maxConcurrency !== undefined
+          ? { maxConcurrency: body.multiAgent.maxConcurrency }
+          : {}),
+        ...(body.multiAgent.mode !== undefined ? { mode: body.multiAgent.mode } : {}),
+        ...(body.multiAgent.roles !== undefined ? { roles: body.multiAgent.roles } : {})
+      });
+      if (body.multiAgent.subtasks) {
+        orchestrator.buildPlan({ goal: body.prompt, tasks: body.multiAgent.subtasks });
+      }
+      for (const role of body.multiAgent.roles ?? []) {
+        if (role.modelId) await models.resolve(role.modelId);
+        if (role.agentId) config.resolveAgent(role.agentId);
+      }
+    }
     const workflow = body.workflowId ? config.resolveWorkflow(body.workflowId) : null;
     const effectiveModelId = body.modelId ?? resolvedAgent.agent.modelId ?? null;
     await models.resolve(effectiveModelId);
@@ -756,14 +778,19 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
       agentId: resolvedAgent.agent.id,
       prompt: body.prompt,
       budget: clampBudget(settings.budget, body.options),
-      ...(workflow === null
-        ? {}
-        : {
+      ...(workflow !== null
+        ? {
             taskKind: "workflow" as const,
             workflowId: workflow.id,
             workflowName: workflow.name,
             workflowVersion: workflow.version
-          })
+          }
+        : body.multiAgent
+          ? {
+              taskKind: "multi_agent" as const,
+              multiAgentOptions: body.multiAgent
+            }
+          : {})
     });
     await store.save();
     await runner.announceCreated(task);
@@ -798,6 +825,12 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
       throw new HarnessError("not_found", "The approval request is no longer pending.");
     }
     return { ok: true };
+  });
+
+  app.post("/api/v1/tasks/:id/plan", async (request) => {
+    const task = requireTask(param(request, "id"));
+    const body = parseBody(planDecisionSchema, request.body) as PlanDecision;
+    return runner.respondPlan(task.id, body);
   });
 
   app.post("/api/v1/tasks/:id/changes", async (request) => {
